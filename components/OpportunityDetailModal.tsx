@@ -871,7 +871,7 @@ const OpportunityDetailModalContent: React.FC<OpportunityDetailModalProps> = ({
                   <div className="px-3.5 py-2.5 sm:px-4 sm:py-3 rounded-xl sm:rounded-2xl bg-gray-100/90 border border-gray-200/90 flex items-center justify-between gap-3">
                     <h2
                       style={{ WebkitUserSelect: 'text', WebkitTouchCallout: 'default' }}
-                      className="flex-1 min-w-0 text-base sm:text-xl md:text-2xl font-extrabold text-gray-900 leading-snug text-left line-clamp-2 select-text cursor-text"
+                      className="flex-1 min-w-0 text-xl sm:text-2xl md:text-[26px] font-extrabold text-gray-900 leading-tight text-left line-clamp-2 select-text cursor-text"
                     >
                       {item.productName}
                     </h2>

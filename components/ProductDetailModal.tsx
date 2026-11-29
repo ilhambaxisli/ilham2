@@ -1362,13 +1362,6 @@ const ProductDetailModalContent: React.FC<ProductDetailModalContentProps> = ({
                               )}
                             </div>
 
-                            {/* Discount Badge */}
-                            {p.discountPercentage && (
-                              <div className={`absolute top-2 left-2 ${isExpired ? 'bg-gray-400' : 'bg-emerald-600'} text-white px-2 py-0.5 rounded-md text-[11px] sm:text-xs font-bold shadow-sm z-10`}>
-                                {p.discountPercentage}
-                              </div>
-                            )}
-
                             {/* Quantity Badge */}
                             {quantityBadge && (
                               <div className="absolute bottom-2 right-2 bg-black text-white px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg text-sm sm:text-base font-black shadow-lg tracking-tight leading-none">
@@ -1381,7 +1374,7 @@ const ProductDetailModalContent: React.FC<ProductDetailModalContentProps> = ({
                         {/* Product Info Content */}
                         <div
                           data-modal-scrollable="true"
-                          className={`px-3 pt-2 pb-2 sm:px-4 sm:pt-2.5 sm:pb-2.5 flex-1 min-h-0 flex flex-col justify-between ${isCurrentSlide && ((showComparisons && comparisonData.length > 0) || slideComparisons.length > 0) ? 'overflow-y-auto overscroll-y-contain' : 'overflow-hidden'}`}
+                          className="px-3 pt-2 pb-2 sm:px-4 sm:pt-2.5 sm:pb-2.5 flex-1 min-h-0 flex flex-col justify-between overflow-y-auto overscroll-y-contain"
                         >
                           <div>
                             <div className="flex items-center justify-between gap-1.5 shrink-0">
@@ -1408,18 +1401,18 @@ const ProductDetailModalContent: React.FC<ProductDetailModalContentProps> = ({
                               <div className="flex-1 min-w-0">
                                 <h2
                                   style={{ WebkitUserSelect: 'text', WebkitTouchCallout: 'default' }}
-                                  className="text-[14px] sm:text-[15px] font-bold text-gray-900 leading-snug break-words select-text cursor-text"
+                                  className="text-[23px] min-[380px]:text-[25px] sm:text-[28px] md:text-[30px] font-extrabold text-gray-900 leading-[1.18] break-words select-text cursor-text"
                                 >
                                   {p.productName}
                                 </h2>
                               </div>
 
                               <div className="flex flex-col items-end shrink-0 text-right">
-                                <span className={`text-2xl sm:text-[26px] font-black ${isExpired ? 'text-gray-500' : 'text-green-600'} tracking-tight leading-none whitespace-nowrap`}>
-                                  {p.newPrice} <span className="text-base sm:text-lg">₼</span>
+                                <span className={`text-[28px] min-[380px]:text-[30px] sm:text-[34px] font-black ${isExpired ? 'text-gray-500' : 'text-green-600'} tracking-tight leading-none whitespace-nowrap tabular-nums`}>
+                                  {p.newPrice} <span className="text-lg sm:text-xl">₼</span>
                                 </span>
                                 {p.oldPrice && p.oldPrice !== '---' && (
-                                  <span className="text-red-500 text-xs sm:text-sm line-through font-semibold leading-none mt-1 whitespace-nowrap">
+                                  <span className="text-red-500 text-sm sm:text-base line-through font-bold leading-none mt-1 whitespace-nowrap tabular-nums">
                                     {p.oldPrice} ₼
                                   </span>
                                 )}

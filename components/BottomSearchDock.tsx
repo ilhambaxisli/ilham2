@@ -1,5 +1,5 @@
 import React, { useRef, useEffect } from 'react';
-import { Search, Heart, X } from 'lucide-react';
+import { Search, ShoppingBasket, X } from 'lucide-react';
 
 interface BottomSearchDockProps {
   searchQuery: string;
@@ -48,27 +48,28 @@ const BottomSearchDock: React.FC<BottomSearchDockProps> = ({
     <div className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-gray-200/90 shadow-[0_-4px_25px_rgba(0,0,0,0.08)] transition-all">
       <div className="max-w-3xl md:max-w-4xl mx-auto px-2.5 sm:px-6 py-2.5 sm:py-3">
         <div className="flex items-center gap-2 sm:gap-2.5 w-full">
-          {/* Sol: Yalnız ürək ikonu (Seçilənlər) */}
+          {/* Sol: Səbət ikonu (Seçilənlər) */}
           <button
             type="button"
             onClick={() => onShowFavoritesChange(!showFavorites)}
             className={`
               relative flex items-center justify-center w-12 h-12 sm:w-14 sm:h-14 rounded-2xl border transition-all shrink-0 cursor-pointer select-none
               ${showFavorites
-                ? 'bg-red-50 border-red-300 text-red-600 shadow-inner'
+                ? 'bg-emerald-50 border-emerald-300 text-emerald-700 shadow-inner'
                 : 'bg-gray-50/90 hover:bg-gray-100 border-gray-200 text-gray-600 active:scale-95'
               }
             `}
             title="Seçilənlər"
             aria-label="Seçilənlər"
           >
-            <Heart
+            <ShoppingBasket
               className={`w-5 h-5 sm:w-6 sm:h-6 shrink-0 ${
-                showFavorites ? 'fill-red-500 text-red-500' : 'text-gray-600'
+                showFavorites ? 'text-emerald-600' : 'text-gray-600'
               }`}
+              strokeWidth={2.2}
             />
             {favoritesCount > 0 && (
-              <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 flex items-center justify-center bg-red-500 text-white text-[10px] font-bold rounded-full border-2 border-white leading-none shadow-xs">
+              <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 flex items-center justify-center bg-emerald-600 text-white text-[10px] font-bold rounded-full border-2 border-white leading-none shadow-xs">
                 {favoritesCount}
               </span>
             )}

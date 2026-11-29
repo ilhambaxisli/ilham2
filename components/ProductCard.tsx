@@ -404,6 +404,31 @@ export const getExplicitProductImageUrl = (product?: Partial<DiscountProduct> | 
   return undefined;
 };
 
+export const formatDiscountBadge = (product?: Partial<DiscountProduct> | null): string | null => {
+  if (!product) return null;
+  const raw = product.discountPercentage !== undefined && product.discountPercentage !== null
+    ? String(product.discountPercentage).trim()
+    : '';
+  if (!raw) return null;
+  if (raw.includes('%')) {
+    const cleanedPct = raw.replace(/[^0-9.,-]/g, '');
+    if (!cleanedPct || cleanedPct === '0' || cleanedPct === '-0') return null;
+    return raw;
+  }
+  const numericVal = parseFloat(raw.replace(',', '.'));
+  if (!isNaN(numericVal) && numericVal > 0 && numericVal < 100) {
+    const oldNum = parseFloat(String(product.oldPrice || '').replace(',', '.').replace(/[^0-9.]/g, ''));
+    const newNum = parseFloat(String(product.newPrice || '').replace(',', '.').replace(/[^0-9.]/g, ''));
+    if (!isNaN(oldNum) && !isNaN(newNum) && oldNum > newNum && oldNum > 0) {
+      const actualPct = Math.round(((oldNum - newNum) / oldNum) * 100);
+      if (Math.abs(actualPct - Math.round(numericVal)) <= 3) {
+        return `-${Math.round(numericVal)}%`;
+      }
+    }
+  }
+  return null;
+};
+
 const AdminIgExportButton: React.FC<{
   onExportInstagram: () => void | Promise<void>;
   isMini?: boolean;
@@ -636,7 +661,7 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
                   setImageError(true);
                 }
               }}
-              loading="lazy"
+              loading={isMini ? 'eager' : 'lazy'}
               decoding="async"
             />
           ) : (
@@ -667,28 +692,10 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
             </>
           )}
 
-          {/* Crisp SABAH stamp over product image for upcoming tomorrow discounts */}
-          {isUpcoming && !isExpired && (
-            <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-[15]">
-              <span
-                className={`-rotate-6 select-none uppercase font-black tracking-wider text-white bg-emerald-600/92 backdrop-blur-[1px] border-2 border-white/95 rounded-lg shadow-md leading-none ${
-                  isMini
-                    ? 'text-[10px] sm:text-xs px-1.5 py-0.5'
-                    : isListMode
-                      ? 'text-[10px] sm:text-xs px-2 py-0.5'
-                      : isThreeColMobile
-                        ? 'text-[10px] sm:text-xs md:text-sm px-1.5 sm:px-2.5 py-0.5 sm:py-1'
-                        : 'text-xs sm:text-sm px-2.5 py-1'
-                }`}
-              >
-                SABAH
-              </span>
-            </div>
-          )}
-
-          {/* Top Left: Market Badge (text or logo) and/or "Ucuzu var" badge, or Discount Percentage */}
-          {(showTopLeftMarketBadge || hasCheaperAlternative || product.discountPercentage) && (() => {
+          {/* Top Left: Market Badge (text or logo), Sabah badge, or "Ucuzu var" badge */}
+          {(showTopLeftMarketBadge || hasCheaperAlternative || (isUpcoming && !isExpired)) && (() => {
             const hasHeartOverImage = !isAdmin && Boolean(onToggleFavorite);
+            const hasUpcomingBadge = isUpcoming && !isExpired;
             const topLeftMaxWidth = hasHeartOverImage
               ? isListMode
                 ? 'max-w-[calc(100%-0.5rem)]'
@@ -699,6 +706,20 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
 
             return (
               <div className={`absolute ${isMini ? 'top-1 left-1' : 'top-1 left-1 sm:top-1.5 sm:left-1.5'} z-20 flex flex-row items-start gap-1 pointer-events-none ${topLeftMaxWidth}`}>
+                {hasUpcomingBadge && (
+                  <span
+                    className={`bg-emerald-600 text-white font-black rounded-md shadow-xs tracking-tight leading-none flex items-center shrink-0 select-none ${
+                      isThreeColMobile
+                        ? 'text-[9px] sm:text-[11px] px-1.5 py-0.5'
+                        : isMini
+                          ? 'text-[8.5px] sm:text-[10px] px-1.5 py-0.5'
+                          : 'text-[10px] sm:text-[11px] md:text-xs px-1.5 sm:px-2 py-0.5'
+                    }`}
+                  >
+                    Sabah
+                  </span>
+                )}
+
                 {showMarketTextOnly && compactMarketLabel ? (
                   <span
                     className={`${isMini ? 'text-[9px] sm:text-[10px]' : isThreeColMobile ? 'text-[9.5px] sm:text-[11px]' : 'text-[10px] sm:text-[11px]'} font-black text-gray-800 bg-white/90 px-1.5 py-0.5 rounded-md border border-gray-200/80 leading-none tracking-tight shadow-2xs truncate max-w-full`}
@@ -730,31 +751,13 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
                     <span>Var</span>
                   </div>
                 )}
-
-                {!showTopLeftMarketBadge && !hasCheaperAlternative && product.discountPercentage && (
-                  <div className={`
-                    ${isExpired ? 'bg-gray-400' : 'bg-emerald-600'} text-white font-bold rounded shadow-xs flex items-center
-                    ${isThreeColMobile ? 'text-[7.5px] sm:text-[10px] md:text-[11px] px-1 sm:px-1.5 py-0.5' : isMini ? 'text-[7px] sm:text-[9px] px-1 sm:px-1.5 py-0.5' : 'text-[8.5px] sm:text-[10px] md:text-[11px] px-1.5 py-0.5'}
-                  `}>
-                    {product.discountPercentage}
-                  </div>
-                )}
               </div>
             );
           })()}
 
-          {/* Bottom Left: Discount Percentage (when top-left is occupied) + Countdown Badge matching weight badge scale */}
-          {(((showTopLeftMarketBadge || hasCheaperAlternative) && product.discountPercentage) || (!isUpcoming && !hideCountdown && countdownInfo && countdownInfo.daysLeft >= 0)) && (
+          {/* Bottom Left: Countdown Badge matching weight badge scale */}
+          {!isUpcoming && !hideCountdown && countdownInfo && countdownInfo.daysLeft >= 0 && (
             <div className="absolute bottom-1 left-1 sm:bottom-1.5 sm:left-1.5 z-10 flex flex-col items-start gap-1 pointer-events-none">
-              {(showTopLeftMarketBadge || hasCheaperAlternative) && product.discountPercentage && (
-                <div className={`
-                  ${isExpired ? 'bg-gray-400' : 'bg-emerald-600'} text-white font-bold rounded shadow-xs flex items-center
-                  ${isThreeColMobile ? 'text-[7.5px] sm:text-[10px] md:text-[11px] px-1 sm:px-1.5 py-0.5' : isMini ? 'text-[7px] sm:text-[9px] px-1 sm:px-1.5 py-0.5' : 'text-[8.5px] sm:text-[10px] md:text-[11px] px-1.5 py-0.5'}
-                `}>
-                  {product.discountPercentage}
-                </div>
-              )}
-
               {!isUpcoming && !hideCountdown && countdownInfo && countdownInfo.daysLeft >= 0 && (
                 <div
                   className={`inline-flex items-center gap-1 font-black rounded-md shadow-md tracking-tight leading-none select-none ${
@@ -821,11 +824,11 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
                     ? 'min-h-[2.25rem] sm:min-h-[2.65rem]'
                     : isMini
                       ? 'min-h-[2.2rem] sm:min-h-[2.45rem]'
-                      : 'min-h-[2.45rem] sm:min-h-[2.75rem]'
+                      : 'min-h-[3.2rem] sm:min-h-[3.6rem]'
           } flex items-start`}>
             <WholeWordsTitle
               text={product.productName}
-              maxLines={isMiniRow ? 3 : 2}
+              maxLines={isMiniRow || (!isThreeColMobile && !isMini && !isPureList && !isRowOnMobile) ? 3 : 2}
               className={`font-bold text-gray-900 ${
                 isMiniRow
                   ? 'leading-[1.16] text-[13px] min-[380px]:text-[13.5px] sm:text-[14.5px] md:text-[15px]'
@@ -837,7 +840,7 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
                         ? 'leading-[1.22] text-[12.5px] min-[380px]:text-[13px] sm:text-sm md:text-[15px]'
                         : isMini
                           ? 'leading-[1.22] text-xs sm:text-[13px]'
-                          : 'leading-[1.22] text-[13.5px] min-[380px]:text-sm sm:text-[15px] md:text-base'
+                          : 'leading-[1.18] text-[17px] min-[380px]:text-[18.5px] sm:text-xl md:text-[22px]'
               }`}
             />
           </div>
