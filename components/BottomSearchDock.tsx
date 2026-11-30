@@ -4,6 +4,7 @@ import { Search, ShoppingBasket, X } from 'lucide-react';
 interface BottomSearchDockProps {
   searchQuery: string;
   onSearchChange: (query: string) => void;
+  onSearchSubmit?: () => void;
   showFavorites: boolean;
   onShowFavoritesChange: (active: boolean) => void;
   favoritesCount: number;
@@ -13,6 +14,7 @@ interface BottomSearchDockProps {
 const BottomSearchDock: React.FC<BottomSearchDockProps> = ({
   searchQuery,
   onSearchChange,
+  onSearchSubmit,
   showFavorites,
   onShowFavoritesChange,
   favoritesCount,
@@ -30,6 +32,9 @@ const BottomSearchDock: React.FC<BottomSearchDockProps> = ({
   }, [openSearchTrigger]);
 
   const handleRightSearchButtonClick = () => {
+    if (searchQuery.trim().length >= 2) {
+      onSearchSubmit?.();
+    }
     if (document.activeElement === inputRef.current && searchQuery.trim().length > 0) {
       inputRef.current?.blur();
     } else {
@@ -39,6 +44,9 @@ const BottomSearchDock: React.FC<BottomSearchDockProps> = ({
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (searchQuery.trim().length >= 2) {
+      onSearchSubmit?.();
+    }
     inputRef.current?.blur();
   };
 

@@ -110,6 +110,96 @@ const sortMarketsByOrder = (marketList: MarketData[]): MarketData[] => {
   });
 };
 
+const normalizePathSlug = (raw: string): string => {
+  return (raw || '')
+    .toLowerCase()
+    .replace(/ə/g, 'e')
+    .replace(/ı/g, 'i')
+    .replace(/ö/g, 'o')
+    .replace(/ü/g, 'u')
+    .replace(/ğ/g, 'g')
+    .replace(/ç/g, 'c')
+    .replace(/ş/g, 's')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+};
+
+const MARKET_SLUG_ALIASES: Record<string, string[]> = {
+  oba: ['oba', 'oba-market', 'obamarket'],
+  araz: ['araz', 'araz-market', 'arazmarket'],
+  bravo: ['bravo', 'bravo-market', 'bravosupermarket', 'bravo-supermarket'],
+  al: ['al', 'al-market', 'almarket', 'al_market'],
+  tamstore: ['tamstore', 'tam', 'tam-store'],
+  bazarstore: ['bazarstore', 'bazar-store'],
+  rahat: ['rahat', 'rahat-market', 'rahatmarket'],
+  neptun: ['neptun', 'neptun-market', 'neptunmarket'],
+  bolmart: ['bolmart', 'bol-mart'],
+  grandmart: ['grandmart', 'grand-mart'],
+  megastore: ['megastore', 'mega-store'],
+  omid: ['omid'],
+};
+
+const getMarketSlug = (market: MarketData): string => {
+  const idSlug = normalizePathSlug(market.id || '');
+  const nameRaw = (market.name || '').trim();
+  const nameNoMarket = nameRaw.replace(/\s+market$/i, '').trim();
+  const nameSlug = normalizePathSlug(nameNoMarket || nameRaw);
+
+  for (const [canonicalSlug, aliases] of Object.entries(MARKET_SLUG_ALIASES)) {
+    if (aliases.includes(idSlug) || aliases.includes(nameSlug) || aliases.includes(normalizePathSlug(nameRaw))) {
+      return canonicalSlug;
+    }
+  }
+
+  if (idSlug && !/^(market-)?\d{6,}$/.test(idSlug) && !/^[0-9a-f-]{16,}$/.test(idSlug)) {
+    return idSlug;
+  }
+  return nameSlug || idSlug || 'market';
+};
+
+const resolveMarketFromSlug = (rawPathSlug: string, marketList: MarketData[]): MarketData | null => {
+  const slug = normalizePathSlug(rawPathSlug);
+  if (!slug || slug === 'secilenler' || slug === 'favorites') return null;
+
+  const direct = marketList.find(m => getMarketSlug(m) === slug);
+  if (direct) return direct;
+
+  const byField = marketList.find(m => {
+    const idS = normalizePathSlug(m.id || '');
+    const nameS = normalizePathSlug(m.name || '');
+    const nameShortS = normalizePathSlug((m.name || '').replace(/\s+market$/i, ''));
+    return idS === slug || nameS === slug || nameShortS === slug;
+  });
+  if (byField) return byField;
+
+  for (const [canonicalSlug, aliases] of Object.entries(MARKET_SLUG_ALIASES)) {
+    if (canonicalSlug === slug || aliases.includes(slug)) {
+      const matched = marketList.find(m => {
+        const mSlug = getMarketSlug(m);
+        const idS = normalizePathSlug(m.id || '');
+        const nameShortS = normalizePathSlug((m.name || '').replace(/\s+market$/i, ''));
+        return mSlug === canonicalSlug || aliases.includes(idS) || aliases.includes(nameShortS);
+      });
+      if (matched) return matched;
+    }
+  }
+
+  return null;
+};
+
+const getPathnameFirstSegment = (): string => {
+  if (typeof window === 'undefined') return '';
+  try {
+    const trimmed = decodeURIComponent(window.location.pathname || '/').replace(/^\/+|\/+$/g, '');
+    if (!trimmed) return '';
+    return trimmed.split('/')[0] || '';
+  } catch {
+    return '';
+  }
+};
+
 const isMarketFullyExpired = (market: MarketData): boolean => {
   const catalogs = market.catalogs || [];
 
@@ -265,22 +355,37 @@ const getMarketButtonStyle = (market: MarketData, index: number, isSelected: boo
   return isSelected ? matched.selected : matched.unselected;
 };
 
-// Normalize Azerbaijani & Turkish letters & digraphs for fuzzy search: cips == Çips == chips, ch == c, sh == s, yag == yağ, e == ə, u == ü, s == ş, etc.
+// Normalize Azerbaijani & Turkish letters & digraphs for fuzzy search: i == ı == İ == I, cips == Çips == chips, ch == c, sh == s, yag == yağ, e == ə, u == ü, s == ş, etc.
 const normalizeTextForSearch = (text: string): string => {
   if (!text) return '';
   return text
+    .replace(/[İIı\u0130\u0131\u0406\u0456]/g, 'i')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
-    .trim()
     .replace(/ə/g, 'e')
     .replace(/ı/g, 'i')
-    .replace(/i̇/g, 'i')
     .replace(/ö/g, 'o')
     .replace(/ü/g, 'u')
     .replace(/ğ/g, 'g')
     .replace(/ş/g, 's')
     .replace(/ç/g, 'c')
     .replace(/ch/g, 'c')
-    .replace(/sh/g, 's');
+    .replace(/sh/g, 's')
+    .replace(/\s+/g, ' ')
+    .trim();
+};
+
+const SEARCH_HISTORY_STORAGE_KEY = 'endirim_recent_searches';
+const DEFAULT_SEARCH_HISTORY = ['yağ', 'kolbasa', 'cips'];
+
+const formatSearchChipLabel = (term: string): string => {
+  const clean = term.trim();
+  const chars = Array.from(clean);
+  if (chars.length > 7) {
+    return `${chars.slice(0, 7).join('')}...`;
+  }
+  return clean;
 };
 
 
@@ -513,7 +618,15 @@ const App: React.FC = () => {
     } catch (e) {}
   }, [customMarketOrder]);
   
-  const [activeMarketId, setActiveMarketId] = useState<string | null>(null);
+  const pendingRouteSlugRef = useRef<string | null>(null);
+  const [activeMarketId, setActiveMarketId] = useState<string | null>(() => {
+    const slug = normalizePathSlug(getPathnameFirstSegment());
+    if (!slug || slug === 'secilenler' || slug === 'favorites') return null;
+    const matched = resolveMarketFromSlug(slug, markets);
+    if (matched) return matched.id;
+    pendingRouteSlugRef.current = slug;
+    return null;
+  });
   const [activeCatalogId, setActiveCatalogId] = useState<string | null>(null);
   const [activeCatalogByMarket, setActiveCatalogByMarket] = useState<Record<string, string>>({});
   const [detailStartOffset, setDetailStartOffset] = useState(0);
@@ -589,6 +702,7 @@ const App: React.FC = () => {
     marketId: string | null,
     options?: { preserveSearchReturn?: boolean; focusCategory?: string | null; keepPendingScroll?: boolean }
   ) => {
+    pendingRouteSlugRef.current = null;
     if (marketId !== null) {
       captureHomeScrollBeforeLeave();
     }
@@ -644,12 +758,63 @@ const App: React.FC = () => {
   const [isStreaming, setIsStreaming] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState(''); 
+  const [recentSearches, setRecentSearches] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem(SEARCH_HISTORY_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          const cleaned = parsed
+            .filter((item): item is string => typeof item === 'string' && item.trim().length >= 2)
+            .map(item => item.trim())
+            .slice(0, 3);
+          if (cleaned.length > 0) return cleaned;
+        }
+      }
+    } catch (e) {}
+    return DEFAULT_SEARCH_HISTORY;
+  });
+  const activeSearchSessionTermRef = useRef<string | null>(null);
   const [maxPrice, setMaxPrice] = useState<string>(''); 
   const [debouncedMaxPrice, setDebouncedMaxPrice] = useState<string>(''); 
   const [expandedSearchMarkets, setExpandedSearchMarkets] = useState<Record<string, boolean>>({});
-  const [showFavorites, setShowFavorites] = useState(false);
+  const [showFavorites, setShowFavorites] = useState(() => {
+    const slug = normalizePathSlug(getPathnameFirstSegment());
+    return slug === 'secilenler' || slug === 'favorites';
+  });
   const [isSearching, setIsSearching] = useState(false);
   const [openSearchTrigger, setOpenSearchTrigger] = useState(0);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SEARCH_HISTORY_STORAGE_KEY, JSON.stringify(recentSearches));
+    } catch (e) {}
+  }, [recentSearches]);
+
+  const recordRecentSearch = useCallback((rawTerm: string, isSameTypingSession = false) => {
+    const clean = (rawTerm || '').trim();
+    if (clean.length < 2) return;
+    const normNew = normalizeTextForSearch(clean);
+    if (!normNew) return;
+
+    const sessionPrev = isSameTypingSession ? activeSearchSessionTermRef.current : null;
+    const normSessionPrev = sessionPrev ? normalizeTextForSearch(sessionPrev) : null;
+    activeSearchSessionTermRef.current = clean;
+
+    setRecentSearches(prev => {
+      const filtered = prev.filter(item => {
+        const n = normalizeTextForSearch(item);
+        if (n === normNew) return false;
+        if (normSessionPrev && n === normSessionPrev) return false;
+        return true;
+      });
+      const next = [clean, ...filtered].slice(0, 3);
+      if (next.length === prev.length && next.every((val, idx) => val === prev[idx])) {
+        return prev;
+      }
+      return next;
+    });
+  }, []);
   const [isAddMarketModalOpen, setIsAddMarketModalOpen] = useState(false);
   const [marketToEdit, setMarketToEdit] = useState<MarketData | null>(null);
   const [productToEdit, setProductToEdit] = useState<{product: DiscountProduct, index: number, catalogId?: string} | null>(null);
@@ -780,6 +945,7 @@ const App: React.FC = () => {
   const handleNavigateToMarketFromModal = (marketId: string) => {
     const isFromSearch = searchQuery.trim().length >= 2 || debouncedSearchQuery.trim().length >= 2;
     if (isFromSearch) {
+      recordRecentSearch(searchQuery || debouncedSearchQuery, true);
       const listScrollY = window.scrollY;
       setSearchReturnState({
         searchQuery: searchQuery || debouncedSearchQuery,
@@ -856,6 +1022,7 @@ const App: React.FC = () => {
     setDebouncedSearchQuery(isNowSearchable ? q : '');
     setIsSearching(false);
     if (isNowSearchable) {
+      recordRecentSearch(q, false);
       setSearchReturnState(null);
       setActiveMarketId(null);
       setSelectedCategoryFilter(null);
@@ -875,7 +1042,22 @@ const App: React.FC = () => {
       setIsSearching(false);
     }, 90);
     return () => { clearTimeout(handler); };
-  }, [searchQuery, maxPrice]); 
+  }, [searchQuery, maxPrice]);
+
+  useEffect(() => {
+    const trimmed = debouncedSearchQuery.trim();
+    if (trimmed.length < 2) {
+      activeSearchSessionTermRef.current = null;
+      return;
+    }
+    if (skipSearchResetRef.current) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      recordRecentSearch(trimmed, true);
+    }, 850);
+    return () => window.clearTimeout(timer);
+  }, [debouncedSearchQuery, recordRecentSearch]);
 
   useEffect(() => { 
     if (showFavorites) {
@@ -2027,6 +2209,7 @@ const App: React.FC = () => {
   };
 
   const handleResetApp = () => {
+    pendingRouteSlugRef.current = null;
     homeScrollYRef.current = 0;
     suspendHomeCaptureRef.current = true;
     setActiveMarketId(null);
@@ -2834,13 +3017,42 @@ const App: React.FC = () => {
   const closeAllModalsRef = useRef(closeAllModals);
   closeAllModalsRef.current = closeAllModals;
 
+  const currentMarketForUrl = activeMarketId ? (markets.find(m => m.id === activeMarketId) || null) : null;
+  const desiredPath = currentMarketForUrl
+    ? `/${getMarketSlug(currentMarketForUrl)}`
+    : showFavorites
+      ? '/secilenler'
+      : '/';
+  const desiredPathRef = useRef(desiredPath);
+  desiredPathRef.current = desiredPath;
+
+  // Resolve deep-linked market slug once cloud markets arrive
+  useEffect(() => {
+    const pendingSlug = pendingRouteSlugRef.current;
+    if (!pendingSlug) return;
+    const matched = resolveMarketFromSlug(pendingSlug, markets);
+    if (matched) {
+      pendingRouteSlugRef.current = null;
+      if (window.history.state && typeof window.history.state.depth === 'number' && window.history.state.depth === 0) {
+        window.history.replaceState({ depth: 0 }, '', '/');
+      }
+      setActiveMarketId(matched.id);
+    } else if (hasCloudMarketsArrived) {
+      pendingRouteSlugRef.current = null;
+      if (window.location.pathname !== '/') {
+        window.history.replaceState(window.history.state || { depth: 0 }, '', '/');
+      }
+    }
+  }, [markets, hasCloudMarketsArrived]);
+
   // Initialize and listen for popstate (mobile hardware back button / swipe back gesture)
   useEffect(() => {
     if ('scrollRestoration' in window.history) {
       window.history.scrollRestoration = 'manual';
     }
     if (!window.history.state || typeof window.history.state.depth !== 'number') {
-      window.history.replaceState({ depth: 0 }, '');
+      const initialBaseUrl = pendingRouteSlugRef.current ? window.location.pathname : '/';
+      window.history.replaceState({ depth: 0 }, '', initialBaseUrl);
       currentDepthRef.current = 0;
     } else {
       currentDepthRef.current = window.history.state.depth;
@@ -2857,6 +3069,22 @@ const App: React.FC = () => {
       const newDepth = typeof event.state?.depth === 'number' ? event.state.depth : 0;
       const prevDepth = currentDepthRef.current;
       currentDepthRef.current = newDepth;
+
+      // Browser Forward button navigation across market URLs
+      if (newDepth > prevDepth) {
+        const seg = normalizePathSlug(getPathnameFirstSegment());
+        if (seg === 'secilenler' || seg === 'favorites') {
+          setShowFavorites(true);
+          setActiveMarketId(null);
+        } else if (seg) {
+          const matched = resolveMarketFromSlug(seg, marketsRef.current);
+          if (matched) {
+            setShowFavorites(false);
+            setActiveMarketId(matched.id);
+          }
+        }
+        return;
+      }
 
       // When user presses phone back button (popped from higher depth to lower depth)
       if (newDepth < prevDepth) {
@@ -2892,7 +3120,7 @@ const App: React.FC = () => {
   // Synchronize browser history stack with app target depth
   useEffect(() => {
     if (targetDepth > currentDepthRef.current) {
-      window.history.pushState({ depth: targetDepth }, '');
+      window.history.pushState({ depth: targetDepth }, '', desiredPathRef.current);
       currentDepthRef.current = targetDepth;
     } else if (targetDepth < currentDepthRef.current) {
       const diff = currentDepthRef.current - targetDepth;
@@ -2901,6 +3129,16 @@ const App: React.FC = () => {
       window.history.go(-diff);
     }
   }, [targetDepth]);
+
+  // Keep clean market URL synced when switching directly between markets at equal depth
+  useEffect(() => {
+    if (pendingRouteSlugRef.current) return;
+    if (isInternalNavRef.current) return;
+    if (targetDepth !== currentDepthRef.current) return;
+    if (window.location.pathname !== desiredPath) {
+      window.history.replaceState(window.history.state || { depth: targetDepth }, '', desiredPath);
+    }
+  }, [desiredPath, targetDepth]);
 
   const activeMarketObj = activeMarketId ? (markets.find(m => m.id === activeMarketId) || null) : null;
   const activeMarketCatalogs = activeMarketObj?.catalogs || [];
@@ -3163,6 +3401,7 @@ const App: React.FC = () => {
     canonicalLink.setAttribute('href', canonicalUrl);
 
     upsertMeta('name', 'description', pageDescription);
+    upsertMeta('property', 'og:site_name', 'Market Endirimləri');
     upsertMeta('property', 'og:url', canonicalUrl);
     upsertMeta('property', 'og:title', pageTitle);
     upsertMeta('property', 'og:description', pageDescription);
@@ -3199,7 +3438,22 @@ const App: React.FC = () => {
           name: pageTitle,
           description: pageDescription,
           url: canonicalUrl,
-          inLanguage: 'az'
+          inLanguage: 'az',
+          ...(activeMarketObj
+            ? {
+                about: {
+                  '@type': 'GroceryStore',
+                  name: activeMarketObj.name,
+                  url: canonicalUrl
+                }
+              }
+            : {}),
+          isPartOf: {
+            '@type': 'WebSite',
+            name: 'Market Endirimləri',
+            alternateName: 'endirim.net',
+            url: `${window.location.origin}/`
+          }
         };
 
     ldScript.textContent = JSON.stringify(structuredData);
@@ -3925,6 +4179,9 @@ const App: React.FC = () => {
                                             headerMode={isFirstMarket ? 'hidden' : 'compact-name'}
                                             maxProductsToShow={marketLimit}
                                             onProductClick={(product) => {
+                                              if ((searchQuery || debouncedSearchQuery).trim().length >= 2) {
+                                                recordRecentSearch(searchQuery || debouncedSearchQuery, true);
+                                              }
                                               if (!isAdmin) {
                                                 const modalList = filteredMarketData.flatMap(m => {
                                                   const mEndDate = m.catalogs?.[0]?.endDate;
@@ -4374,17 +4631,19 @@ const App: React.FC = () => {
                           >
                             <Search className="w-[18px] h-[18px] sm:w-5 sm:h-5 stroke-[2.4]" />
                           </button>
-                          {['yağ', 'kolbasa', 'cips'].map((term, idx) => {
+                          {recentSearches.map((term, idx) => {
                             const tagColor = CATEGORY_TAG_COLORS[idx % CATEGORY_TAG_COLORS.length] || CATEGORY_TAG_COLORS[0];
+                            const displayLabel = formatSearchChipLabel(term);
                             return (
                               <button
-                                key={term}
+                                key={`${term}-${idx}`}
                                 type="button"
                                 onClick={() => handleQuickSearch(term)}
+                                title={term}
                                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs sm:text-[13px] font-bold transition-all active:scale-95 cursor-pointer select-none shadow-2xs ${tagColor.chip}`}
                               >
                                 <Clock className="w-3.5 h-3.5 shrink-0 opacity-80" />
-                                <span className="leading-none">{term}</span>
+                                <span className="leading-none">{displayLabel}</span>
                               </button>
                             );
                           })}
@@ -5013,6 +5272,7 @@ const App: React.FC = () => {
         <BottomSearchDock 
           searchQuery={searchQuery}
           onSearchChange={handleSearchQueryChange}
+          onSearchSubmit={() => recordRecentSearch(searchQuery, true)}
           showFavorites={showFavorites}
           onShowFavoritesChange={(active) => {
              if (active) {

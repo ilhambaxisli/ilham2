@@ -1,6 +1,6 @@
 {
-  "name": "endirim.net – Market Endirimləri və Qiymət Müqayisəsi",
-  "short_name": "endirim.net",
+  "name": "Market Endirimləri – endirim.net",
+  "short_name": "Market Endirimləri",
   "description": "Oba, Araz, Bravo, Bazarstore, Rahat, Bolmart və digər marketlərin endirim kataloqlarını izləyin, ərzaq qiymətlərini müqayisə edib qənaət edin.",
   "start_url": "/",
   "display": "standalone",
