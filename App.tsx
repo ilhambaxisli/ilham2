@@ -144,6 +144,29 @@ const isMarketFullyExpired = (market: MarketData): boolean => {
   return true;
 };
 
+const isMarketEmpty = (market: MarketData): boolean => {
+  const catalogs = market.catalogs || [];
+  if (catalogs.length > 0) {
+    return catalogs.every(cat => (cat.products || []).length === 0);
+  }
+  return (market.products || []).length === 0;
+};
+
+const getMarketPreviewProductCount = (market: MarketData): number => {
+  const catalogs = market.catalogs || [];
+  if (catalogs.length > 0) {
+    return (catalogs[0].products || []).length;
+  }
+  return (market.products || []).length;
+};
+
+const getMarketAvailabilityTier = (market: MarketData, isCustomSelected = false): number => {
+  if (isMarketEmpty(market)) return 3;
+  if (isMarketFullyExpired(market)) return 2;
+  if (!isCustomSelected && getMarketPreviewProductCount(market) < 30) return 1;
+  return 0;
+};
+
 const DEFAULT_SUPABASE_URL = "https://rnqdjdxokcpfwsqkzrfu.supabase.co";
 const DEFAULT_SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJucWRqZHhva2NwZndzcWt6cmZ1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjQwODY0NDAsImV4cCI6MjA3OTY2MjQ0MH0.d1PsO4oMCU2SWDdey5yjVmVzet2uXwKbgbEkQJ9CJFM";
 
@@ -1301,9 +1324,7 @@ const App: React.FC = () => {
     const visibleMarkets = markets.filter(m => !isOmidMarket(m));
     const baseSorted = sortMarketsByOrder(visibleMarkets);
     return [...baseSorted].sort((a, b) => {
-      const expiredA = isMarketFullyExpired(a) ? 1 : 0;
-      const expiredB = isMarketFullyExpired(b) ? 1 : 0;
-      return expiredA - expiredB;
+      return getMarketAvailabilityTier(a) - getMarketAvailabilityTier(b);
     });
   }, [markets]);
 
@@ -1313,12 +1334,14 @@ const App: React.FC = () => {
       customMarketOrder.map((id, idx) => [id, idx])
     );
     return [...defaultSortedMarkets].sort((a, b) => {
-      const expiredA = isMarketFullyExpired(a) ? 1 : 0;
-      const expiredB = isMarketFullyExpired(b) ? 1 : 0;
-      if (expiredA !== expiredB) return expiredA - expiredB;
-
       const rankA = customRankMap.get(a.id) ?? -1;
       const rankB = customRankMap.get(b.id) ?? -1;
+
+      const tierDiff =
+        getMarketAvailabilityTier(a, rankA !== -1) -
+        getMarketAvailabilityTier(b, rankB !== -1);
+      if (tierDiff !== 0) return tierDiff;
+
       if (rankA !== -1 && rankB !== -1) return rankA - rankB;
       if (rankA !== -1) return -1;
       if (rankB !== -1) return 1;
@@ -4406,6 +4429,9 @@ const App: React.FC = () => {
                               []
                             ).length;
                             const isMarketExpired = isMarketFullyExpired(market);
+                            const isMarketGrayed =
+                              isMarketExpired ||
+                              (catalogProductsCount === 0 && (hasCloudMarketsArrived || totalHomeProductsCount > 0));
 
                             return (
                               <div
@@ -4424,9 +4450,9 @@ const App: React.FC = () => {
                                   <div className="flex items-center gap-3 sm:gap-3.5 min-w-0">
                                     <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-white border border-gray-100 shadow-2xs flex items-center justify-center overflow-hidden shrink-0 group-hover:scale-105 transition-transform">
                                       {market.logoUrl ? (
-                                        <img src={market.logoUrl} alt={market.name} className={`w-full h-full object-contain p-1 ${isMarketExpired ? 'grayscale-[55%] opacity-85' : ''}`} />
+                                        <img src={market.logoUrl} alt={market.name} className={`w-full h-full object-contain p-1 ${isMarketGrayed ? 'grayscale-[55%] opacity-85' : ''}`} />
                                       ) : (
-                                        <span className={`${isMarketExpired ? 'text-gray-400' : `text-${market.themeColor || 'green'}-700`} font-black text-base sm:text-lg`}>
+                                        <span className={`${isMarketGrayed ? 'text-gray-400' : `text-${market.themeColor || 'green'}-700`} font-black text-base sm:text-lg`}>
                                           {market.logoPlaceholder}
                                         </span>
                                       )}
@@ -4435,15 +4461,15 @@ const App: React.FC = () => {
                                     <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-wrap">
                                       <h3
                                         style={{ WebkitUserSelect: 'none', WebkitTouchCallout: 'none' }}
-                                        className={`text-sm sm:text-base md:text-lg font-black ${isMarketExpired ? 'text-gray-500' : 'text-gray-800'} group-hover:text-blue-600 transition-colors truncate select-none`}
+                                        className={`text-sm sm:text-base md:text-lg font-black ${isMarketGrayed ? 'text-gray-500' : 'text-gray-800'} group-hover:text-blue-600 transition-colors truncate select-none`}
                                       >
                                         {market.name}
                                       </h3>
-                                      {/* Frameless product count for active/expired markets */}
+                                      {/* Frameless product count for active/expired/empty markets */}
                                       <span
                                         style={{ WebkitUserSelect: 'none', WebkitTouchCallout: 'none' }}
                                         className={`inline-flex items-center text-[15px] sm:text-base md:text-lg font-black shrink-0 select-none tabular-nums leading-none ${
-                                          isMarketExpired ? 'text-gray-400' : 'text-emerald-700'
+                                          isMarketGrayed ? 'text-gray-400' : 'text-emerald-700'
                                         }`}
                                       >
                                         {catalogProductsCount}
