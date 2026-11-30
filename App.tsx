@@ -737,7 +737,20 @@ const App: React.FC = () => {
   const handleSwipeProgress = useCallback(() => {
     sessionSwipeCountRef.current += 1;
   }, []);
-  const [productViewMode, setProductViewMode] = useState<'grid' | 'two'>('grid');
+  const [productViewMode, setProductViewMode] = useState<'grid' | 'two'>(() => {
+    try {
+      const saved = localStorage.getItem('endirim_product_view_mode');
+      return saved === 'two' || saved === 'grid' ? saved : 'grid';
+    } catch (e) {
+      return 'grid';
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('endirim_product_view_mode', productViewMode);
+    } catch (e) {}
+  }, [productViewMode]);
   const [viewProduct, setViewProduct] = useState<{
     product: DiscountProduct;
     marketName: string;

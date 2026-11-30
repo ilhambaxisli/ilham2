@@ -755,10 +755,19 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
             );
           })()}
 
-          {/* Bottom Left: Countdown Badge matching weight badge scale */}
+          {/* Countdown Badge: Left-center white/black 'x günə bitir' in 2-col mode; bottom-left icon badge in 3-col/other modes */}
           {!isUpcoming && !hideCountdown && countdownInfo && countdownInfo.daysLeft >= 0 && (
-            <div className="absolute bottom-1 left-1 sm:bottom-1.5 sm:left-1.5 z-10 flex flex-col items-start gap-1 pointer-events-none">
-              {!isUpcoming && !hideCountdown && countdownInfo && countdownInfo.daysLeft >= 0 && (
+            !isThreeColMobile && !isMini && !isListMode && !isRowOnMobile ? (
+              <div
+                className="absolute left-0 top-1/2 -translate-y-1/2 z-10 pointer-events-none"
+                title={`Bitmə tarixi: ${countdownInfo.formattedDate} (${countdownInfo.daysLeft === 0 ? 'Bu gün bitir' : `${countdownInfo.daysLeft} gün qaldı`})`}
+              >
+                <span className="inline-flex items-center bg-white/95 text-black border-y border-r border-gray-200/90 font-black rounded-r-md shadow-sm tracking-tight leading-none whitespace-nowrap select-none text-xs min-[380px]:text-[12.5px] sm:text-[13px] pl-1.5 pr-2 sm:pl-2 sm:pr-2.5 py-1 sm:py-1.5">
+                  {countdownInfo.daysLeft === 0 ? 'Bu gün bitir' : `${countdownInfo.daysLeft} günə bitir`}
+                </span>
+              </div>
+            ) : (
+              <div className="absolute bottom-1 left-1 sm:bottom-1.5 sm:left-1.5 z-10 flex flex-col items-start gap-1 pointer-events-none">
                 <div
                   className={`inline-flex items-center gap-1 font-black rounded-md shadow-md tracking-tight leading-none select-none ${
                     countdownInfo.daysLeft <= 1
@@ -785,8 +794,8 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
                   />
                   <span>{countdownInfo.daysLeft >= 1 ? countdownInfo.daysLeft : 'Son'}</span>
                 </div>
-              )}
-            </div>
+              </div>
+            )
           )}
 
           {/* Bottom Right: Quantity/Weight Badge */}
