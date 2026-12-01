@@ -56,6 +56,23 @@ export const subscribeToMarkets = (callback: (markets: MarketData[]) => void) =>
   };
 };
 
+export const fetchLatestMarkets = async (): Promise<MarketData[] | null> => {
+  if (!supabase) return null;
+
+  const { data, error } = await supabase
+    .from('app_settings')
+    .select('data')
+    .eq('id', 'markets')
+    .single();
+
+  if (error || !Array.isArray(data?.data)) {
+    console.error("Error fetching latest markets from Supabase:", error);
+    return null;
+  }
+
+  return data.data as MarketData[];
+};
+
 export const saveMarkets = async (markets: MarketData[]): Promise<boolean> => {
   if (!supabase || !Array.isArray(markets)) return false;
 

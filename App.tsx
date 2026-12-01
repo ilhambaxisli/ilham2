@@ -16,6 +16,7 @@ import OpportunityDetailModal from './components/OpportunityDetailModal';
 import OpportunityInstagramModal, { exportOpportunityPosterPng, exportGeneralProductPosterPng } from './components/OpportunityInstagramModal';
 import BannerEditorModal, { normalizeAdLinkUrl, AdManagerTab } from './components/BannerEditorModal';
 import MarketOrderModal from './components/MarketOrderModal';
+import PriceGuessGameModal from './components/PriceGuessGameModal';
 import HtmlAdFrame from './components/HtmlAdFrame';
 import { MarketData, DiscountProduct, SupabaseConfig, Catalog, FavoriteItem, BannerData, UpcomingCampaign } from './types';
 import {
@@ -607,6 +608,7 @@ const App: React.FC = () => {
     }
   });
   const [isMarketOrderModalOpen, setIsMarketOrderModalOpen] = useState(false);
+  const [isPriceGameOpen, setIsPriceGameOpen] = useState(false);
 
   useEffect(() => {
     try {
@@ -754,8 +756,20 @@ const App: React.FC = () => {
   const [adminSortByDiscount, setAdminSortByDiscount] = useState(false);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
+  const isAdminRef = useRef<boolean>(isAdmin);
+  isAdminRef.current = isAdmin;
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
+  const isStreamingRef = useRef<boolean>(isStreaming);
+  isStreamingRef.current = isStreaming;
+  const pendingStreamScanRef = useRef<{
+    marketId: string;
+    catalogId: string;
+    catalogName: string;
+    products: DiscountProduct[];
+    startDate?: string;
+    endDate?: string;
+  } | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState(''); 
   const [recentSearches, setRecentSearches] = useState<string[]>(() => {
@@ -887,7 +901,6 @@ const App: React.FC = () => {
   const upcomingCampaignsRef = useRef<UpcomingCampaign[]>(upcomingCampaigns);
   upcomingCampaignsRef.current = upcomingCampaigns;
   const [todayDateStr, setTodayDateStr] = useState<string>(() => getLocalDateStr(0));
-  const promotedBatchKeyRef = useRef<string>('');
   const [isFeaturedAdModalOpen, setIsFeaturedAdModalOpen] = useState(false);
   const [adManagerInitialTab, setAdManagerInitialTab] = useState<AdManagerTab>('featured');
   const [adManagerEditId, setAdManagerEditId] = useState<string | null>(null);
@@ -1327,6 +1340,8 @@ const App: React.FC = () => {
     nextSwipe: BannerData[],
     nextUpcoming?: UpcomingCampaign[]
   ) => {
+    if (!isAdminRef.current) return;
+
     const sanitizeList = (list: BannerData[], prefix: string): BannerData[] =>
       list
         .map((item, idx) => {
@@ -1366,24 +1381,56 @@ const App: React.FC = () => {
     }
   };
 
-  const persistMarketsOnly = (nextMarkets: MarketData[]) => {
-    try {
-      localStorage.setItem('marketData_v2', JSON.stringify(nextMarkets));
-    } catch (e) {}
-    if (isCloudConnected) {
-      supabaseService.saveMarkets(nextMarkets);
-    }
-  };
-
-  const updateMarketsState = (fn: (prev: MarketData[]) => MarketData[]) => {
+  // Purely local UI preview update (never writes to Supabase)
+  const applyLocalMarketsPreview = (fn: (prev: MarketData[]) => MarketData[]) => {
     const rawNext = fn(marketsRef.current);
     const normalizedNext = migrateMarketData(rawNext);
     marketsRef.current = normalizedNext;
     setMarkets(normalizedNext);
-    persistMarketsOnly(normalizedNext);
   };
 
-  // Refresh local date every minute so midnight rollover activates scheduled tomorrow campaigns automatically
+  // Explicit admin-only commit: always fetches freshest markets from Supabase immediately before writing
+  const commitAdminMarketsMutation = async (
+    mutator: (freshMarkets: MarketData[]) => MarketData[]
+  ): Promise<boolean> => {
+    if (!isAdminRef.current) return false;
+
+    if (!isCloudConnected) {
+      const rawNext = mutator(marketsRef.current);
+      const normalizedNext = migrateMarketData(rawNext);
+      marketsRef.current = normalizedNext;
+      setMarkets(normalizedNext);
+      try {
+        localStorage.setItem('marketData_v2', JSON.stringify(normalizedNext));
+      } catch (e) {}
+      return true;
+    }
+
+    const latestCloudMarkets = await supabaseService.fetchLatestMarkets();
+    if (!latestCloudMarkets) {
+      console.error('Admin save aborted: could not fetch latest markets from Supabase.');
+      return false;
+    }
+
+    const freshBase = migrateMarketData(latestCloudMarkets);
+    const mutated = mutator(freshBase);
+    const normalizedNext = migrateMarketData(mutated);
+
+    const saved = await supabaseService.saveMarkets(normalizedNext);
+    if (!saved) {
+      console.error('Admin save aborted: failed to save markets to Supabase.');
+      return false;
+    }
+
+    marketsRef.current = normalizedNext;
+    setMarkets(normalizedNext);
+    try {
+      localStorage.setItem('marketData_v2', JSON.stringify(normalizedNext));
+    } catch (e) {}
+    return true;
+  };
+
+  // Read-only local date ticker so midnight rollover updates UI visibility without writing to Supabase
   useEffect(() => {
     const timer = window.setInterval(() => {
       const next = getLocalDateStr(0);
@@ -1397,10 +1444,76 @@ const App: React.FC = () => {
     [upcomingCampaigns, todayDateStr]
   );
 
+  // Merge due upcoming campaigns strictly in read-only UI memory (never writes back to Supabase)
+  const displayMarkets = useMemo(() => {
+    const dueCampaigns = upcomingCampaigns.filter((c) => shouldAutoPromoteCampaign(c, todayDateStr));
+    if (dueCampaigns.length === 0) return markets;
+
+    return markets.map((market) => {
+      const matchingCampaigns = dueCampaigns.filter((c) => {
+        const resolved = resolveMarketForCampaign(c.marketId, markets);
+        return resolved
+          ? resolved.id === market.id
+          : c.marketId.trim().toLowerCase() === market.id.trim().toLowerCase();
+      });
+      if (matchingCampaigns.length === 0) return market;
+
+      const incomingProducts: DiscountProduct[] = [];
+      matchingCampaigns.forEach((camp) => {
+        (camp.products || []).forEach((prod) => {
+          const resolvedExp = prod.expiryDate || prod.bitis || camp.endDate;
+          incomingProducts.push({
+            ...prod,
+            expiryDate: resolvedExp || undefined,
+            bitis: resolvedExp || undefined,
+            _dueUpcomingCampaignId: camp.id,
+          } as DiscountProduct);
+        });
+      });
+      if (incomingProducts.length === 0) return market;
+
+      const existingKeys = new Set<string>();
+      const registerProductKey = (p: DiscountProduct) => {
+        existingKeys.add(
+          `${normalizeTextForSearch(p.productName || '')}::${String(p.newPrice || '').trim()}`
+        );
+      };
+      (market.catalogs || []).forEach((cat) => (cat.products || []).forEach(registerProductKey));
+      (market.products || []).forEach(registerProductKey);
+
+      const freshProducts = incomingProducts.filter((p) => {
+        const key = `${normalizeTextForSearch(p.productName || '')}::${String(p.newPrice || '').trim()}`;
+        if (existingKeys.has(key)) return false;
+        existingKeys.add(key);
+        return true;
+      });
+      if (freshProducts.length === 0) return market;
+
+      const nextCatalogs = market.catalogs ? [...market.catalogs] : [];
+      if (nextCatalogs.length > 0) {
+        const mergedFirstProducts = [...freshProducts, ...(nextCatalogs[0].products || [])];
+        nextCatalogs[0] = {
+          ...nextCatalogs[0],
+          products: mergedFirstProducts,
+        };
+        return {
+          ...market,
+          catalogs: nextCatalogs,
+          products: mergedFirstProducts,
+        };
+      }
+
+      return {
+        ...market,
+        products: [...freshProducts, ...(market.products || [])],
+      };
+    });
+  }, [markets, upcomingCampaigns, todayDateStr]);
+
   const upcomingProductsByMarketMap = useMemo(() => {
     const map = new Map<string, DiscountProduct[]>();
     activeUpcomingCampaigns.forEach((camp) => {
-      const resolvedMarket = resolveMarketForCampaign(camp.marketId, markets);
+      const resolvedMarket = resolveMarketForCampaign(camp.marketId, displayMarkets);
       const targetKey = resolvedMarket ? resolvedMarket.id : camp.marketId.trim().toLowerCase();
       if (!targetKey) return;
       const list = map.get(targetKey) || [];
@@ -1418,110 +1531,15 @@ const App: React.FC = () => {
       map.set(targetKey, list);
     });
     return map;
-  }, [activeUpcomingCampaigns, markets]);
-
-  // Auto-promote scheduled upcoming campaign products into the target market catalog when activateAt date arrives
-  useEffect(() => {
-    if (isLoading || marketsRef.current.length === 0) return;
-    const dueCampaigns = upcomingCampaigns.filter((c) => shouldAutoPromoteCampaign(c, todayDateStr));
-    if (dueCampaigns.length === 0) return;
-
-    const batchKey = `${todayDateStr}::${dueCampaigns.map((c) => c.id).sort().join(',')}`;
-    if (promotedBatchKeyRef.current === batchKey) return;
-    promotedBatchKeyRef.current = batchKey;
-
-    const nowIso = new Date().toISOString();
-
-    updateMarketsState((prevMarkets) =>
-      prevMarkets.map((market) => {
-        const matchingCampaigns = dueCampaigns.filter((c) => {
-          const resolved = resolveMarketForCampaign(c.marketId, prevMarkets);
-          return resolved
-            ? resolved.id === market.id
-            : c.marketId.trim().toLowerCase() === market.id.trim().toLowerCase();
-        });
-        if (matchingCampaigns.length === 0) return market;
-
-        const incomingProducts: DiscountProduct[] = [];
-        const promoteBaseMs = Date.now();
-        let promoteSeq = 0;
-        matchingCampaigns.forEach((camp) => {
-          (camp.products || []).forEach((prod) => {
-            const resolvedExp = prod.expiryDate || prod.bitis || camp.endDate;
-            incomingProducts.push({
-              ...prod,
-              expiryDate: resolvedExp || undefined,
-              bitis: resolvedExp || undefined,
-              addedAt: typeof prod.addedAt === 'number' ? prod.addedAt : (promoteBaseMs - promoteSeq),
-            });
-            promoteSeq += 1;
-          });
-        });
-        if (incomingProducts.length === 0) return market;
-
-        const existingKeys = new Set<string>();
-        const registerProductKey = (p: DiscountProduct) => {
-          existingKeys.add(
-            `${normalizeTextForSearch(p.productName || '')}::${String(p.newPrice || '').trim()}`
-          );
-        };
-        (market.catalogs || []).forEach((cat) => (cat.products || []).forEach(registerProductKey));
-        (market.products || []).forEach(registerProductKey);
-
-        const freshProducts = incomingProducts.filter((p) => {
-          const key = `${normalizeTextForSearch(p.productName || '')}::${String(p.newPrice || '').trim()}`;
-          if (existingKeys.has(key)) return false;
-          existingKeys.add(key);
-          return true;
-        });
-
-        if (freshProducts.length === 0) return market;
-
-        const nextCatalogs = market.catalogs ? [...market.catalogs] : [];
-        if (nextCatalogs.length > 0) {
-          nextCatalogs[0] = {
-            ...nextCatalogs[0],
-            products: [...freshProducts, ...(nextCatalogs[0].products || [])],
-            lastUpdated: nowIso,
-          };
-          return {
-            ...market,
-            catalogs: nextCatalogs,
-            products: nextCatalogs[0].products,
-            lastUpdated: nowIso,
-          };
-        }
-
-        const mergedRootProducts = [...freshProducts, ...(market.products || [])];
-        return {
-          ...market,
-          products: mergedRootProducts,
-          lastUpdated: nowIso,
-        };
-      })
-    );
-
-    const dueIds = new Set(dueCampaigns.map((c) => c.id));
-    const nextUpcoming = upcomingCampaigns.map((c) =>
-      dueIds.has(c.id) ? { ...c, promotedAt: nowIso, isVisible: false } : c
-    );
-    upcomingCampaignsRef.current = nextUpcoming;
-    setUpcomingCampaigns(nextUpcoming);
-    try {
-      localStorage.setItem(UPCOMING_CAMPAIGNS_STORAGE_KEY, JSON.stringify(nextUpcoming));
-    } catch (e) {}
-    if (isCloudConnected) {
-      supabaseService.saveAllAds(featuredAds, swipeAds, nextUpcoming);
-    }
-  }, [isLoading, markets, upcomingCampaigns, todayDateStr, isCloudConnected, featuredAds, swipeAds]);
+  }, [activeUpcomingCampaigns, displayMarkets]);
 
   const defaultSortedMarkets = useMemo(() => {
-    const visibleMarkets = markets.filter(m => !isOmidMarket(m));
+    const visibleMarkets = displayMarkets.filter(m => !isOmidMarket(m));
     const baseSorted = sortMarketsByOrder(visibleMarkets);
     return [...baseSorted].sort((a, b) => {
       return getMarketAvailabilityTier(a) - getMarketAvailabilityTier(b);
     });
-  }, [markets]);
+  }, [displayMarkets]);
 
   const sortedMarkets = useMemo(() => {
     if (customMarketOrder.length === 0) return defaultSortedMarkets;
@@ -1739,7 +1757,7 @@ const App: React.FC = () => {
 
   const productPriceIndex = useMemo(() => {
     const index = new Map<string, { price: number; marketId: string }[]>();
-    markets.forEach(m => {
+    displayMarkets.forEach(m => {
         if (isOmidMarket(m)) return;
         const catalogs = m.catalogs && m.catalogs.length > 0
           ? m.catalogs
@@ -1758,7 +1776,7 @@ const App: React.FC = () => {
         });
     });
     return index;
-  }, [markets]);
+  }, [displayMarkets]);
 
   const checkForCheaperAlternative = (currentProduct: DiscountProduct, currentMarketId: string): boolean => {
     const name = (currentProduct.productName || '').trim().toLowerCase();
@@ -1791,7 +1809,7 @@ const App: React.FC = () => {
               themeColor: string
           }>
       }>();
-      markets.forEach(market => {
+      displayMarkets.forEach(market => {
           if (isOmidMarket(market)) return;
           const catalogs = market.catalogs && market.catalogs.length > 0
             ? market.catalogs
@@ -1856,7 +1874,7 @@ const App: React.FC = () => {
       });
 
       return results.map(item => item.group);
-  }, [markets]);
+  }, [displayMarkets]);
   
   const isFavorite = useCallback((productName: string, marketId: string) => {
     const norm = (productName || '').trim().toLowerCase();
@@ -1987,70 +2005,143 @@ const App: React.FC = () => {
      return { isActive: true, label };
   };
 
-  const handleStreamStart = () => { setIsStreaming(true); };
+  const handleStreamStart = () => {
+    setIsStreaming(true);
+    isStreamingRef.current = true;
+    pendingStreamScanRef.current = null;
+  };
 
   const handleStreamUpdate = (updatedProductsList: DiscountProduct[], catalogId: string, catalogName: string, startDate?: string, endDate?: string) => {
-    if (activeMarketId) {
-      updateMarketsState(prev => prev.map(m => {
-        if (m.id === activeMarketId) {
-          const newCatalogs = m.catalogs ? [...m.catalogs] : [];
-          const catIndex = newCatalogs.findIndex(c => c.id === catalogId);
-          if (catIndex >= 0) {
-            newCatalogs[catIndex] = {
-              ...newCatalogs[catIndex],
-              products: updatedProductsList,
-              lastUpdated: new Date().toISOString(),
-              startDate: startDate || newCatalogs[catIndex].startDate,
-              endDate: endDate || newCatalogs[catIndex].endDate
-            };
-          } else {
-            newCatalogs.push({
-              id: catalogId,
-              name: catalogName,
-              products: updatedProductsList,
-              lastUpdated: new Date().toISOString(),
-              startDate,
-              endDate
-            });
-          }
-          return {
-            ...m,
-            catalogs: newCatalogs,
-            products: newCatalogs[0]?.products || updatedProductsList,
-            lastUpdated: new Date().toISOString()
+    if (!activeMarketId || !isAdminRef.current) return;
+    const targetMarketId = activeMarketId;
+
+    if (isStreamingRef.current) {
+      pendingStreamScanRef.current = {
+        marketId: targetMarketId,
+        catalogId,
+        catalogName,
+        products: updatedProductsList,
+        startDate,
+        endDate,
+      };
+      applyLocalMarketsPreview(prev => prev.map(m => {
+        if (m.id !== targetMarketId) return m;
+        const newCatalogs = m.catalogs ? [...m.catalogs] : [];
+        const catIndex = newCatalogs.findIndex(c => c.id === catalogId);
+        if (catIndex >= 0) {
+          newCatalogs[catIndex] = {
+            ...newCatalogs[catIndex],
+            products: updatedProductsList,
+            lastUpdated: new Date().toISOString(),
+            startDate: startDate || newCatalogs[catIndex].startDate,
+            endDate: endDate || newCatalogs[catIndex].endDate
           };
+        } else {
+          newCatalogs.push({
+            id: catalogId,
+            name: catalogName,
+            products: updatedProductsList,
+            lastUpdated: new Date().toISOString(),
+            startDate,
+            endDate
+          });
         }
-        return m;
+        return {
+          ...m,
+          catalogs: newCatalogs,
+          products: newCatalogs[0]?.products || updatedProductsList,
+          lastUpdated: new Date().toISOString()
+        };
       }));
       setActiveCatalogId(catalogId);
+      return;
     }
+
+    // Explicit "Tarixləri Yenilə" button click in ScannerModal: only update catalog dates onto freshest Supabase data
+    void commitAdminMarketsMutation(prev => prev.map(m => {
+      if (m.id !== targetMarketId) return m;
+      const newCatalogs = m.catalogs ? [...m.catalogs] : [];
+      const catIndex = newCatalogs.findIndex(c => c.id === catalogId);
+      if (catIndex >= 0) {
+        newCatalogs[catIndex] = {
+          ...newCatalogs[catIndex],
+          lastUpdated: new Date().toISOString(),
+          startDate: startDate || undefined,
+          endDate: endDate || undefined,
+        };
+      }
+      return {
+        ...m,
+        catalogs: newCatalogs,
+        products: newCatalogs[0]?.products || m.products,
+        lastUpdated: new Date().toISOString()
+      };
+    }));
+    setActiveCatalogId(catalogId);
   };
 
   const handleStreamEnd = (newUrl?: string, catalogId?: string) => {
     setIsStreaming(false);
-    updateMarketsState(prev => {
-        if (newUrl && activeMarketId && catalogId) {
-             return prev.map(m => {
-                if (m.id === activeMarketId) {
-                     const newCatalogs = m.catalogs ? [...m.catalogs] : [];
-                     const catIndex = newCatalogs.findIndex(c => c.id === catalogId);
-                     if (catIndex >= 0) newCatalogs[catIndex].url = newUrl;
-                     return { ...m, catalogs: newCatalogs };
-                }
-                return m;
-             });
+    isStreamingRef.current = false;
+    const pendingScan = pendingStreamScanRef.current;
+    pendingStreamScanRef.current = null;
+
+    if (!isAdminRef.current) return;
+    const targetMarketId = pendingScan?.marketId || activeMarketId;
+    const targetCatalogId = pendingScan?.catalogId || catalogId;
+    if (!targetMarketId || (!pendingScan && !newUrl)) return;
+
+    void commitAdminMarketsMutation(prev => prev.map(m => {
+      if (m.id !== targetMarketId) return m;
+      const newCatalogs = m.catalogs ? [...m.catalogs] : [];
+      if (pendingScan) {
+        const catIndex = newCatalogs.findIndex(c => c.id === pendingScan.catalogId);
+        if (catIndex >= 0) {
+          newCatalogs[catIndex] = {
+            ...newCatalogs[catIndex],
+            products: pendingScan.products,
+            lastUpdated: new Date().toISOString(),
+            startDate: pendingScan.startDate || newCatalogs[catIndex].startDate,
+            endDate: pendingScan.endDate || newCatalogs[catIndex].endDate,
+            ...(newUrl ? { url: newUrl } : {}),
+          };
+        } else {
+          newCatalogs.push({
+            id: pendingScan.catalogId,
+            name: pendingScan.catalogName,
+            products: pendingScan.products,
+            lastUpdated: new Date().toISOString(),
+            startDate: pendingScan.startDate,
+            endDate: pendingScan.endDate,
+            ...(newUrl ? { url: newUrl } : {}),
+          });
         }
-        return prev;
-    });
+        return {
+          ...m,
+          catalogs: newCatalogs,
+          products: newCatalogs[0]?.products || pendingScan.products,
+          lastUpdated: new Date().toISOString()
+        };
+      }
+
+      if (newUrl && targetCatalogId) {
+        const catIndex = newCatalogs.findIndex(c => c.id === targetCatalogId);
+        if (catIndex >= 0) {
+          newCatalogs[catIndex] = { ...newCatalogs[catIndex], url: newUrl };
+        }
+        return { ...m, catalogs: newCatalogs };
+      }
+      return m;
+    }));
   };
 
   const handleLogoUpdate = (newLogoUrl: string) => {
-    if (activeMarketId) {
-      updateMarketsState(prev => prev.map(m => {
-        if (m.id === activeMarketId) return { ...m, logoUrl: newLogoUrl };
-        return m;
-      }));
-    }
+    if (!activeMarketId) return;
+    const targetMarketId = activeMarketId;
+    void commitAdminMarketsMutation(prev => prev.map(m => {
+      if (m.id === targetMarketId) return { ...m, logoUrl: newLogoUrl };
+      return m;
+    }));
   };
 
   const handleAdminClick = () => {
@@ -2059,20 +2150,27 @@ const App: React.FC = () => {
   };
 
   const handleAddMarket = (newMarket: MarketData) => {
-    updateMarketsState(prev => [...prev, newMarket]);
+    void commitAdminMarketsMutation(prev => [...prev, newMarket]);
     setActiveMarketId(newMarket.id);
   };
 
   const handleDeleteMarket = (marketId: string) => {
-    updateMarketsState(prev => prev.filter(m => m.id !== marketId));
+    void commitAdminMarketsMutation(prev => prev.filter(m => m.id !== marketId));
     if (activeMarketId === marketId) setActiveMarketId(null);
     setMarketToEdit(null);
   };
 
   const handleUpdateMarket = (updatedMarket: MarketData) => {
-    updateMarketsState(prev => prev.map(m => {
+    void commitAdminMarketsMutation(prev => prev.map(m => {
       if (m.id === updatedMarket.id) {
-        return { ...m, ...updatedMarket, lastUpdated: new Date().toISOString() };
+        return {
+          ...m,
+          name: updatedMarket.name,
+          url: updatedMarket.url,
+          themeColor: updatedMarket.themeColor,
+          logoUrl: updatedMarket.logoUrl,
+          lastUpdated: new Date().toISOString()
+        };
       }
       return m;
     }));
@@ -2081,9 +2179,10 @@ const App: React.FC = () => {
 
   const handleDeleteCatalog = (catalogId: string) => {
      if (!activeMarketId) return;
+     const targetMarketId = activeMarketId;
      if (window.confirm("Bu kataloqu silmək istədiyinizə əminsiniz?")) {
-        updateMarketsState(prev => prev.map(m => {
-            if (m.id === activeMarketId) {
+        void commitAdminMarketsMutation(prev => prev.map(m => {
+            if (m.id === targetMarketId) {
               const remainingCatalogs = m.catalogs?.filter(c => c.id !== catalogId) || [];
               return {
                 ...m,
@@ -2100,34 +2199,56 @@ const App: React.FC = () => {
 
   const handleUpdateProduct = (updatedProduct: DiscountProduct) => {
     if (!productToEdit || !activeMarketId) return;
-    updateMarketsState(prev => prev.map(m => {
-      if (m.id !== activeMarketId) return m;
-      const newCatalogs = m.catalogs ? [...m.catalogs] : [];
-      if (newCatalogs.length === 0) {
-        const products = [...(m.products || [])];
-        if (productToEdit.index === -1) {
-          products.unshift({
-            ...updatedProduct,
-            addedAt: typeof updatedProduct.addedAt === 'number' ? updatedProduct.addedAt : Date.now(),
-          });
-        } else if (products[productToEdit.index]) {
-          products[productToEdit.index] = updatedProduct;
-        }
-        return { ...m, products, lastUpdated: new Date().toISOString() };
-      }
-      const catIndex = productToEdit.catalogId
-        ? newCatalogs.findIndex(c => c.id === productToEdit.catalogId)
-        : 0;
-      const targetIdx = catIndex >= 0 ? catIndex : 0;
-      const products = [...(newCatalogs[targetIdx].products || [])];
-      if (productToEdit.index === -1) {
+    const targetMarketId = activeMarketId;
+    const editingSnapshot = productToEdit;
+    const origName = (editingSnapshot.product.productName || '').trim();
+    const origPrice = String(editingSnapshot.product.newPrice ?? '').trim();
+
+    const applyProductEdit = (list: DiscountProduct[]): DiscountProduct[] => {
+      const products = [...list];
+      if (editingSnapshot.index === -1) {
         products.unshift({
           ...updatedProduct,
           addedAt: typeof updatedProduct.addedAt === 'number' ? updatedProduct.addedAt : Date.now(),
         });
-      } else if (products[productToEdit.index]) {
-        products[productToEdit.index] = updatedProduct;
+        return products;
       }
+
+      let targetProductIdx = -1;
+      if (
+        editingSnapshot.index >= 0 &&
+        editingSnapshot.index < products.length &&
+        (products[editingSnapshot.index].productName || '').trim() === origName &&
+        String(products[editingSnapshot.index].newPrice ?? '').trim() === origPrice
+      ) {
+        targetProductIdx = editingSnapshot.index;
+      } else {
+        targetProductIdx = products.findIndex(
+          p => (p.productName || '').trim() === origName && String(p.newPrice ?? '').trim() === origPrice
+        );
+        if (targetProductIdx === -1 && origName) {
+          targetProductIdx = products.findIndex(p => (p.productName || '').trim() === origName);
+        }
+      }
+
+      if (targetProductIdx !== -1) {
+        products[targetProductIdx] = updatedProduct;
+      }
+      return products;
+    };
+
+    void commitAdminMarketsMutation(prev => prev.map(m => {
+      if (m.id !== targetMarketId) return m;
+      const newCatalogs = m.catalogs ? [...m.catalogs] : [];
+      if (newCatalogs.length === 0) {
+        const products = applyProductEdit(m.products || []);
+        return { ...m, products, lastUpdated: new Date().toISOString() };
+      }
+      const catIndex = editingSnapshot.catalogId
+        ? newCatalogs.findIndex(c => c.id === editingSnapshot.catalogId)
+        : 0;
+      const targetIdx = catIndex >= 0 ? catIndex : 0;
+      const products = applyProductEdit(newCatalogs[targetIdx].products || []);
       newCatalogs[targetIdx] = {
         ...newCatalogs[targetIdx],
         products,
@@ -2153,9 +2274,10 @@ const App: React.FC = () => {
   };
 
   const handleEditFromSearch = (product: DiscountProduct, marketId: string) => {
-      if ((product as any)._isUpcoming && (product as any)._upcomingCampaignId) {
+      const upcomingEditId = (product as any)._upcomingCampaignId || (product as any)._dueUpcomingCampaignId;
+      if (upcomingEditId) {
           setAdManagerInitialTab('upcoming');
-          setAdManagerEditId((product as any)._upcomingCampaignId);
+          setAdManagerEditId(upcomingEditId);
           setIsFeaturedAdModalOpen(true);
           return;
       }
@@ -2931,7 +3053,8 @@ const App: React.FC = () => {
     productToEdit ||
     isDatabaseModalOpen ||
     isFeaturedAdModalOpen ||
-    isMarketOrderModalOpen
+    isMarketOrderModalOpen ||
+    isPriceGameOpen
   );
 
   // Check if search or any subpage view is active
@@ -2963,6 +3086,7 @@ const App: React.FC = () => {
     setIsDatabaseModalOpen(false);
     setIsFeaturedAdModalOpen(false);
     setIsMarketOrderModalOpen(false);
+    setIsPriceGameOpen(false);
   }, []);
 
   const hasOpenModalRef = useRef(hasOpenModal);
@@ -3017,7 +3141,7 @@ const App: React.FC = () => {
   const closeAllModalsRef = useRef(closeAllModals);
   closeAllModalsRef.current = closeAllModals;
 
-  const currentMarketForUrl = activeMarketId ? (markets.find(m => m.id === activeMarketId) || null) : null;
+  const currentMarketForUrl = activeMarketId ? (displayMarkets.find(m => m.id === activeMarketId) || null) : null;
   const desiredPath = currentMarketForUrl
     ? `/${getMarketSlug(currentMarketForUrl)}`
     : showFavorites
@@ -3030,7 +3154,7 @@ const App: React.FC = () => {
   useEffect(() => {
     const pendingSlug = pendingRouteSlugRef.current;
     if (!pendingSlug) return;
-    const matched = resolveMarketFromSlug(pendingSlug, markets);
+    const matched = resolveMarketFromSlug(pendingSlug, displayMarkets);
     if (matched) {
       pendingRouteSlugRef.current = null;
       if (window.history.state && typeof window.history.state.depth === 'number' && window.history.state.depth === 0) {
@@ -3043,7 +3167,7 @@ const App: React.FC = () => {
         window.history.replaceState(window.history.state || { depth: 0 }, '', '/');
       }
     }
-  }, [markets, hasCloudMarketsArrived]);
+  }, [displayMarkets, hasCloudMarketsArrived]);
 
   // Initialize and listen for popstate (mobile hardware back button / swipe back gesture)
   useEffect(() => {
@@ -3140,7 +3264,7 @@ const App: React.FC = () => {
     }
   }, [desiredPath, targetDepth]);
 
-  const activeMarketObj = activeMarketId ? (markets.find(m => m.id === activeMarketId) || null) : null;
+  const activeMarketObj = activeMarketId ? (displayMarkets.find(m => m.id === activeMarketId) || null) : null;
   const activeMarketCatalogs = activeMarketObj?.catalogs || [];
   const activeSelectedCatId = activeMarketObj ? (activeCatalogByMarket[activeMarketObj.id] || (activeMarketCatalogs[0]?.id || null)) : null;
   const activeMarketCatalog = activeMarketObj ? (activeMarketCatalogs.find(c => c.id === activeSelectedCatId) || (activeMarketCatalogs[0] || null)) : null;
@@ -3473,7 +3597,7 @@ const App: React.FC = () => {
         {/* --- UNIFIED STICKY HEADER & MARKET SWITCHER --- */}
         <div ref={stickyHeaderRef} className="sticky top-0 z-50 bg-white shadow-xs">
           <Header 
-            onAdminClick={handleAdminClick} 
+            onGameClick={() => setIsPriceGameOpen(true)} 
             isAdmin={isAdmin} 
             onLogoClick={handleResetApp}
           />
@@ -3900,12 +4024,25 @@ const App: React.FC = () => {
                     </div>
                     <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                       <span className="text-[11px] sm:text-xs font-semibold text-gray-600 bg-gray-100 px-2.5 py-1 rounded-full whitespace-nowrap">{favorites.length} məhsul</span>
+                      <button
+                        type="button"
+                        onClick={handleAdminClick}
+                        className={`p-1.5 rounded-full transition-colors cursor-pointer ${
+                          isAdmin
+                            ? 'bg-red-100 text-red-600 hover:bg-red-200'
+                            : 'text-gray-400 hover:text-gray-600 hover:bg-gray-100'
+                        }`}
+                        title={isAdmin ? "Admin Çıxışı" : "Admin Girişi"}
+                        aria-label={isAdmin ? "Admin Çıxışı" : "Admin Girişi"}
+                      >
+                        <Plus className="h-4 w-4 sm:h-[18px] sm:w-[18px]" />
+                      </button>
                     </div>
                   </div>
                   {favorites.length > 0 ? (
                       <div className={`grid grid-cols-2 gap-2.5 sm:gap-4 transition-all duration-300 ${isSearching ? 'blur-sm opacity-60' : ''}`}>
                          {favorites.map((product, index) => {
-                            const market = markets.find(m => m.id === product.marketId);
+                            const market = displayMarkets.find(m => m.id === product.marketId);
                             const marketName = market?.name || 'Naməlum Market';
                             const hasCheaper = market ? checkForCheaperAlternative(product, market.id) : false;
                             return (
@@ -3924,7 +4061,7 @@ const App: React.FC = () => {
                                       onClick={() => {
                                         if (!isAdmin) {
                                           const favList = favorites.map(f => {
-                                            const fMkt = markets.find(m => m.id === f.marketId);
+                                            const fMkt = displayMarkets.find(m => m.id === f.marketId);
                                             return {
                                               product: f,
                                               marketName: fMkt?.name || 'Naməlum Market',
@@ -5072,9 +5209,10 @@ const App: React.FC = () => {
                                                       hasCheaperAlternative={!isUpProd && checkForCheaperAlternative(product, mkt.id)} 
                                                       onClick={() => openProductInMarketModal(product)} 
                                                       onEdit={() => {
-                                                        if (isUpProd && (product as any)._upcomingCampaignId) {
+                                                        const upcomingEditId = (product as any)._upcomingCampaignId || (product as any)._dueUpcomingCampaignId;
+                                                        if (upcomingEditId) {
                                                           setAdManagerInitialTab('upcoming');
-                                                          setAdManagerEditId((product as any)._upcomingCampaignId);
+                                                          setAdManagerEditId(upcomingEditId);
                                                           setIsFeaturedAdModalOpen(true);
                                                           return;
                                                         }
@@ -5145,9 +5283,10 @@ const App: React.FC = () => {
                                               hasCheaperAlternative={!isUpProd && checkForCheaperAlternative(product, mkt.id)} 
                                               onClick={() => openProductInMarketModal(product)} 
                                               onEdit={() => {
-                                                if (isUpProd && (product as any)._upcomingCampaignId) {
+                                                const upcomingEditId = (product as any)._upcomingCampaignId || (product as any)._dueUpcomingCampaignId;
+                                                if (upcomingEditId) {
                                                   setAdManagerInitialTab('upcoming');
-                                                  setAdManagerEditId((product as any)._upcomingCampaignId);
+                                                  setAdManagerEditId(upcomingEditId);
                                                   setIsFeaturedAdModalOpen(true);
                                                   return;
                                                 }
@@ -5251,7 +5390,7 @@ const App: React.FC = () => {
       })()}
 
       {/* Sağ kənarda sürətli yuxarı çıxma düyməsi (aşağı sürüşdürdükdə görünür, yuxarıda gizlənir) */}
-      {!isLoading && !viewProduct && opportunityModalIndex === null && !isMarketOrderModalOpen && (
+      {!isLoading && !viewProduct && opportunityModalIndex === null && !isMarketOrderModalOpen && !isPriceGameOpen && (
         <button
           type="button"
           onClick={handleScrollToTop}
@@ -5306,6 +5445,11 @@ const App: React.FC = () => {
           onApplyOrder={(orderedIds) => setCustomMarketOrder(orderedIds)}
           onResetDefault={() => setCustomMarketOrder([])}
         />
+        <PriceGuessGameModal
+          isOpen={isPriceGameOpen}
+          onClose={() => setIsPriceGameOpen(false)}
+          markets={sortedMarkets}
+        />
         <BannerEditorModal
           isOpen={isFeaturedAdModalOpen}
           onClose={() => {
@@ -5326,7 +5470,7 @@ const App: React.FC = () => {
             return (
               item.marketId ||
               (item.product as any)?.marketId ||
-              markets.find(m => m.name.trim().toLowerCase() === (item.marketName || '').trim().toLowerCase())?.id ||
+              displayMarkets.find(m => m.name.trim().toLowerCase() === (item.marketName || '').trim().toLowerCase())?.id ||
               ''
             );
           };
@@ -5375,7 +5519,7 @@ const App: React.FC = () => {
           onClose={() => setOpportunityModalIndex(null)}
           items={groupedOpportunities}
           initialIndex={opportunityModalIndex ?? 0}
-          allMarkets={markets}
+          allMarkets={displayMarkets}
           onSelectIndex={(newIdx) => setOpportunityModalIndex(newIdx)}
           swipeAds={swipeAds}
           swipeAdFirstOffset={getSwipeAdFirstOffset()}

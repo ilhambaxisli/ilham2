@@ -1,14 +1,14 @@
 import React from 'react';
-import { ShoppingCart, Plus } from 'lucide-react';
+import { ShoppingCart, Gift } from 'lucide-react';
 
 interface HeaderProps {
-  onAdminClick?: () => void;
+  onGameClick?: () => void;
   isAdmin?: boolean;
   onLogoClick: () => void;
 }
 
 const Header: React.FC<HeaderProps> = ({ 
-  onAdminClick, 
+  onGameClick, 
   isAdmin, 
   onLogoClick
 }) => {
@@ -28,7 +28,7 @@ const Header: React.FC<HeaderProps> = ({
             </span>
           </div>
           
-          {/* Admin Button */}
+          {/* Gift / Game Button */}
           <div className="flex items-center gap-2">
             {isAdmin && (
               <span className="text-xs font-bold text-red-600 bg-red-50 px-2 py-1 rounded border border-red-100">
@@ -36,11 +36,13 @@ const Header: React.FC<HeaderProps> = ({
               </span>
             )}
             <button 
-              onClick={onAdminClick}
-              className={`p-1.5 sm:p-2 rounded-full transition-colors ${isAdmin ? 'bg-red-100 text-red-600 hover:bg-red-200' : 'text-gray-400 hover:text-gray-600 hover:bg-gray-100'}`}
-              title={isAdmin ? "Admin Çıxışı" : "Admin Girişi"}
+              type="button"
+              onClick={onGameClick}
+              className="p-1.5 sm:p-2 rounded-full text-amber-600 bg-amber-50 hover:bg-amber-100 hover:text-amber-700 border border-amber-200/80 transition-all active:scale-95 cursor-pointer"
+              title="Endirimli qiyməti tap"
+              aria-label="Endirimli qiyməti tap"
             >
-              <Plus className="h-5 w-5" />
+              <Gift className="h-5 w-5" />
             </button>
           </div>
 
