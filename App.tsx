@@ -35,8 +35,10 @@ import {
   NotificationPermissionStatus,
   NotificationPreferences,
   dismissNotificationPrompt,
+  formatCombinedMarketSummary,
   getNotificationPermissionStatus,
   isAzerbaijanQuietHours,
+  isMarketSelectedForNotifications,
   isNotificationPromptDismissed,
   loadNotificationPreferences,
   registerNotificationServiceWorker,
@@ -648,23 +650,26 @@ const App: React.FC = () => {
   const [isAdminPushModalOpen, setIsAdminPushModalOpen] = useState(false);
   const [isPwaInstallModalOpen, setIsPwaInstallModalOpen] = useState(false);
   const [showInstallSoftPrompt, setShowInstallSoftPrompt] = useState<boolean>(false);
-  const { isInstallable, isInstalled, isIOS, install: triggerPwaInstall } = usePWAInstall();
+  const { isInstallable, isInstalled, isStandalone, isIOS, install: triggerPwaInstall } = usePWAInstall();
   const [notifPermission, setNotifPermission] = useState<NotificationPermissionStatus>(() => getNotificationPermissionStatus());
   const [notifPrefs, setNotifPrefs] = useState<NotificationPreferences>(() => loadNotificationPreferences());
   const [isWebPushActive, setIsWebPushActive] = useState<boolean>(false);
   const [showNotifSoftPrompt, setShowNotifSoftPrompt] = useState<boolean>(false);
+  const hasAutoOpenedStandaloneNotifRef = useRef<boolean>(false);
   const notifPermissionRef = useRef<NotificationPermissionStatus>(notifPermission);
   notifPermissionRef.current = notifPermission;
   const notifPrefsRef = useRef<NotificationPreferences>(notifPrefs);
   notifPrefsRef.current = notifPrefs;
   const hasInitialCloudMarketSnapshotRef = useRef<boolean>(false);
   const notifiedMarketProductBaselineRef = useRef<Map<string, number>>(new Map());
+  const pendingMarketBatchNotifyTimerRef = useRef<number | null>(null);
   const hasInitialCloudBannersSnapshotRef = useRef<boolean>(false);
   const notifiedUpcomingCountBaselineRef = useRef<Map<string, number>>(new Map());
+  const pendingUpcomingBatchNotifyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    if (notifPermission === 'granted') {
+    if (isStandalone && notifPermission === 'granted') {
       void registerNotificationServiceWorker();
       if (notifPrefs.enabled && isCloudConnected) {
         void syncDeviceWebPushSubscription().then((res) => {
@@ -689,20 +694,26 @@ const App: React.FC = () => {
       window.removeEventListener('focus', syncPerm);
       document.removeEventListener('visibilitychange', syncPerm);
     };
-  }, [notifPermission, notifPrefs.enabled, isCloudConnected]);
+  }, [isStandalone, notifPermission, notifPrefs.enabled, isCloudConnected]);
 
   useEffect(() => {
-    if (isLoading || notifPermission !== 'default' || isNotificationPromptDismissed()) {
+    if (!isStandalone || isLoading || notifPermission !== 'default' || isNotificationPromptDismissed()) {
       setShowNotifSoftPrompt(false);
       return;
     }
+    if (hasAutoOpenedStandaloneNotifRef.current) return;
     const timer = window.setTimeout(() => {
-      if (getNotificationPermissionStatus() === 'default' && !isNotificationPromptDismissed()) {
-        setShowNotifSoftPrompt(true);
+      if (
+        !hasAutoOpenedStandaloneNotifRef.current &&
+        getNotificationPermissionStatus() === 'default' &&
+        !isNotificationPromptDismissed()
+      ) {
+        hasAutoOpenedStandaloneNotifRef.current = true;
+        setIsNotifModalOpen(true);
       }
-    }, 2800);
+    }, 250);
     return () => window.clearTimeout(timer);
-  }, [isLoading, notifPermission]);
+  }, [isStandalone, isLoading, notifPermission]);
 
   useEffect(() => {
     if (isInstalled) {
@@ -754,9 +765,26 @@ const App: React.FC = () => {
   }, []);
 
   const handleUpdateNotifPrefs = useCallback((next: NotificationPreferences) => {
-    const prevEnabled = notifPrefsRef.current.enabled;
+    const prevPrefs = notifPrefsRef.current;
+    const prevEnabled = prevPrefs.enabled;
     setNotifPrefs(next);
     saveNotificationPreferences(next);
+
+    // Prevent newly re-enabled markets from firing retroactive notifications for already-loaded items
+    const marketBaseline = notifiedMarketProductBaselineRef.current;
+    marketsRef.current.forEach((m) => {
+      if (
+        !isMarketSelectedForNotifications(m.id, prevPrefs) &&
+        isMarketSelectedForNotifications(m.id, next)
+      ) {
+        const count =
+          m.catalogs && m.catalogs.length > 0
+            ? m.catalogs.reduce((sum, c) => sum + (c.products?.length || 0), 0)
+            : (m.products?.length || 0);
+        marketBaseline.set(m.id, count);
+      }
+    });
+
     if (next.enabled !== prevEnabled && notifPermissionRef.current === 'granted') {
       if (next.enabled) {
         void syncDeviceWebPushSubscription().then((res) => setIsWebPushActive(res.subscribed));
@@ -1492,30 +1520,73 @@ const App: React.FC = () => {
               }
               const baseline = baselineMap.get(m.id) ?? 0;
 
-              if (nextCount < baseline) {
+              if (!isMarketSelectedForNotifications(m.id, notifPrefsRef.current) || nextCount < baseline) {
                 baselineMap.set(m.id, nextCount);
-                continue;
+              }
+            }
+
+            if (pendingMarketBatchNotifyTimerRef.current !== null) {
+              window.clearTimeout(pendingMarketBatchNotifyTimerRef.current);
+            }
+            pendingMarketBatchNotifyTimerRef.current = window.setTimeout(() => {
+              pendingMarketBatchNotifyTimerRef.current = null;
+              const currentPrefs = notifPrefsRef.current;
+              const currentBaselineMap = notifiedMarketProductBaselineRef.current;
+              const updates: Array<{ market: MarketData; added: number; nextCount: number }> = [];
+
+              for (const m of marketsRef.current) {
+                const nextCount = getMarketProductsList(m).length;
+                if (!isMarketSelectedForNotifications(m.id, currentPrefs)) {
+                  currentBaselineMap.set(m.id, nextCount);
+                  continue;
+                }
+                const baseline = currentBaselineMap.get(m.id) ?? nextCount;
+                if (nextCount < baseline) {
+                  currentBaselineMap.set(m.id, nextCount);
+                  continue;
+                }
+                const added = nextCount - baseline;
+                if (added > 0) {
+                  updates.push({ market: m, added, nextCount });
+                }
               }
 
-              const addedCount = nextCount - baseline;
-              if (addedCount >= 100) {
-                baselineMap.set(m.id, nextCount);
+              const totalAdded = updates.reduce((sum, u) => sum + u.added, 0);
+              if (totalAdded >= 100) {
+                updates.forEach((u) => {
+                  currentBaselineMap.set(u.market.id, u.nextCount);
+                });
+
                 if (
                   notifPermissionRef.current === 'granted' &&
-                  notifPrefsRef.current.enabled &&
-                  notifPrefsRef.current.newDiscounts &&
+                  currentPrefs.enabled &&
+                  currentPrefs.newDiscounts &&
                   !isStreamingRef.current &&
                   !isAzerbaijanQuietHours()
                 ) {
-                  void sendBrowserNotification({
-                    title: `${m.name} – Yeni endirimlər!`,
-                    body: `${addedCount} yeni endirimli məhsul əlavə edildi.`,
-                    tag: `market-update-${m.id}`,
-                    url: `/${getMarketSlug(m)}`,
-                  });
+                  if (updates.length === 1) {
+                    const only = updates[0];
+                    void sendBrowserNotification({
+                      title: `${only.market.name} – ${totalAdded} yeni endirim!`,
+                      body: `${only.market.name}: ${totalAdded} yeni endirimli məhsul əlavə edildi.`,
+                      tag: 'market-batch-update',
+                      url: `/${getMarketSlug(only.market)}`,
+                    });
+                  } else {
+                    const summaryText = formatCombinedMarketSummary(
+                      updates.map((u) => ({ name: u.market.name, count: u.added })),
+                      4
+                    );
+                    void sendBrowserNotification({
+                      title: `endirim.net – ${totalAdded} yeni endirim!`,
+                      body: `${summaryText} yeni endirimli məhsul əlavə edildi.`,
+                      tag: 'market-batch-update',
+                      url: '/',
+                    });
+                  }
                 }
               }
-            }
+            }, 3000);
           }
 
           hasInitialCloudMarketSnapshotRef.current = true;
@@ -1567,6 +1638,17 @@ const App: React.FC = () => {
             return counts;
           };
 
+          const isUpcomingKeySelected = (key: string, prefs: NotificationPreferences): boolean => {
+            if (key === 'global') {
+              return prefs.selectedMarketIds === null || prefs.selectedMarketIds.length > 0;
+            }
+            const resolved =
+              resolveMarketForCampaign(key, marketsRef.current) ||
+              marketsRef.current.find((m) => m.id === key) ||
+              null;
+            return isMarketSelectedForNotifications(resolved?.id || key, prefs);
+          };
+
           const nextCounts = countUpcomingByMarket(normalizedUpcoming);
           if (!hasInitialCloudBannersSnapshotRef.current) {
             notifiedUpcomingCountBaselineRef.current = nextCounts;
@@ -1574,45 +1656,100 @@ const App: React.FC = () => {
             const baselineMap = notifiedUpcomingCountBaselineRef.current;
             baselineMap.forEach((prevBase, key) => {
               const nextCount = nextCounts.get(key) ?? 0;
-              if (nextCount < prevBase) {
+              if (nextCount < prevBase || !isUpcomingKeySelected(key, notifPrefsRef.current)) {
                 baselineMap.set(key, nextCount);
               }
             });
             nextCounts.forEach((nextCount, key) => {
               const baseline = baselineMap.get(key) ?? 0;
-              if (nextCount < baseline) {
+              if (!isUpcomingKeySelected(key, notifPrefsRef.current) || nextCount < baseline) {
                 baselineMap.set(key, nextCount);
-                return;
               }
-              const addedUpcomingCount = nextCount - baseline;
-              if (addedUpcomingCount >= 10) {
-                baselineMap.set(key, nextCount);
-                if (
-                  notifPermissionRef.current === 'granted' &&
-                  notifPrefsRef.current.enabled &&
-                  notifPrefsRef.current.favoriteAlerts &&
-                  !isAzerbaijanQuietHours()
-                ) {
+            });
+
+            if (pendingUpcomingBatchNotifyTimerRef.current !== null) {
+              window.clearTimeout(pendingUpcomingBatchNotifyTimerRef.current);
+            }
+            pendingUpcomingBatchNotifyTimerRef.current = window.setTimeout(() => {
+              pendingUpcomingBatchNotifyTimerRef.current = null;
+              const currentPrefs = notifPrefsRef.current;
+              const currentBaselineMap = notifiedUpcomingCountBaselineRef.current;
+              const latestCounts = countUpcomingByMarket(upcomingCampaignsRef.current);
+              const upcomingUpdates: Array<{
+                key: string;
+                market: MarketData | null;
+                added: number;
+                nextCount: number;
+              }> = [];
+
+              latestCounts.forEach((nextCount, key) => {
+                if (!isUpcomingKeySelected(key, currentPrefs)) {
+                  currentBaselineMap.set(key, nextCount);
+                  return;
+                }
+                const baseline = currentBaselineMap.get(key) ?? 0;
+                if (nextCount < baseline) {
+                  currentBaselineMap.set(key, nextCount);
+                  return;
+                }
+                const added = nextCount - baseline;
+                if (added > 0) {
                   const targetMarket =
                     key !== 'global'
                       ? resolveMarketForCampaign(key, marketsRef.current) ||
                         marketsRef.current.find((m) => m.id === key) ||
                         null
                       : null;
-                  const targetUrl = targetMarket ? `/${getMarketSlug(targetMarket)}?bolme=sabah` : '/';
-                  void sendBrowserNotification({
-                    title: targetMarket
-                      ? `Sabah ${targetMarket.name}-da yeni endirimlər!`
-                      : 'Sabahkı endirim kataloqu əlavə olundu!',
-                    body: targetMarket
-                      ? `Sabah ${targetMarket.name}-da ${addedUpcomingCount} yeni endirim əlavə olunacaq.`
-                      : `Sabah ${addedUpcomingCount} yeni endirim əlavə olunacaq.`,
-                    tag: `upcoming-campaign-${key}`,
-                    url: targetUrl,
-                  });
+                  upcomingUpdates.push({ key, market: targetMarket, added, nextCount });
+                }
+              });
+
+              const totalUpcomingAdded = upcomingUpdates.reduce((sum, u) => sum + u.added, 0);
+              if (totalUpcomingAdded >= 10) {
+                upcomingUpdates.forEach((u) => {
+                  currentBaselineMap.set(u.key, u.nextCount);
+                });
+
+                if (
+                  notifPermissionRef.current === 'granted' &&
+                  currentPrefs.enabled &&
+                  currentPrefs.favoriteAlerts &&
+                  !isAzerbaijanQuietHours()
+                ) {
+                  const namedUpdates = upcomingUpdates.filter(
+                    (u): u is { key: string; market: MarketData; added: number; nextCount: number } =>
+                      u.market !== null
+                  );
+                  if (upcomingUpdates.length === 1 && namedUpdates.length === 1) {
+                    const onlyMarket = namedUpdates[0].market;
+                    void sendBrowserNotification({
+                      title: `Sabah ${onlyMarket.name}-da yeni endirimlər!`,
+                      body: `Sabah ${onlyMarket.name}-da ${totalUpcomingAdded} yeni endirim əlavə olunacaq.`,
+                      tag: 'upcoming-batch-update',
+                      url: `/${getMarketSlug(onlyMarket)}?bolme=sabah`,
+                    });
+                  } else if (namedUpdates.length >= 1) {
+                    const summaryText = formatCombinedMarketSummary(
+                      namedUpdates.map((u) => ({ name: u.market.name, count: u.added })),
+                      4
+                    );
+                    void sendBrowserNotification({
+                      title: `Sabah ${totalUpcomingAdded} yeni endirim!`,
+                      body: `Sabah ${summaryText} yeni endirim əlavə olunacaq.`,
+                      tag: 'upcoming-batch-update',
+                      url: '/',
+                    });
+                  } else {
+                    void sendBrowserNotification({
+                      title: 'Sabahkı endirim kataloqu əlavə olundu!',
+                      body: `Sabah ${totalUpcomingAdded} yeni endirim əlavə olunacaq.`,
+                      tag: 'upcoming-batch-update',
+                      url: '/',
+                    });
+                  }
                 }
               }
-            });
+            }, 2500);
           }
 
           hasInitialCloudBannersSnapshotRef.current = true;
@@ -1625,7 +1762,19 @@ const App: React.FC = () => {
           hasInitialCloudBannersSnapshotRef.current = true;
         }
       });
-      return () => { unsubMarkets(); unsubBanners(); clearTimeout(safetyTimer); };
+      return () => {
+        if (pendingMarketBatchNotifyTimerRef.current !== null) {
+          window.clearTimeout(pendingMarketBatchNotifyTimerRef.current);
+          pendingMarketBatchNotifyTimerRef.current = null;
+        }
+        if (pendingUpcomingBatchNotifyTimerRef.current !== null) {
+          window.clearTimeout(pendingUpcomingBatchNotifyTimerRef.current);
+          pendingUpcomingBatchNotifyTimerRef.current = null;
+        }
+        unsubMarkets();
+        unsubBanners();
+        clearTimeout(safetyTimer);
+      };
     } else {
       try {
         const savedMarkets = localStorage.getItem('marketData_v2');
@@ -4190,7 +4339,7 @@ const App: React.FC = () => {
         <div ref={stickyHeaderRef} className="sticky top-0 z-50 bg-white shadow-xs">
           <Header 
             onGameClick={() => setIsPriceGameOpen(true)} 
-            onNotificationClick={() => setIsNotifModalOpen(true)}
+            onNotificationClick={isStandalone ? () => setIsNotifModalOpen(true) : undefined}
             notificationStatus={notifPermission}
             notificationsEnabled={notifPrefs.enabled}
             showInstallButton={!isInstalled}
@@ -6141,7 +6290,7 @@ const App: React.FC = () => {
           initialIndex={opportunityInstagramIndex ?? 0}
         />
 
-        {isHomeView && notifPermission === 'default' && showNotifSoftPrompt && !hasOpenModal && (
+        {isStandalone && isHomeView && notifPermission === 'default' && showNotifSoftPrompt && !hasOpenModal && (
           <div className="fixed bottom-[74px] sm:bottom-[86px] left-0 right-0 z-[35] px-2.5 sm:px-6 pointer-events-none">
             <div className="max-w-md mx-auto pointer-events-auto bg-white/95 backdrop-blur-md border border-emerald-200 rounded-2xl shadow-[0_8px_28px_rgba(0,0,0,0.12)] px-3.5 py-2.5 flex items-center justify-between gap-2.5 animate-[fadeIn_0.2s_ease-out]">
               <div className="flex items-center gap-2.5 min-w-0">
@@ -6185,7 +6334,7 @@ const App: React.FC = () => {
           (isInstallable || isIOS) &&
           showInstallSoftPrompt &&
           !hasOpenModal &&
-          !(notifPermission === 'default' && showNotifSoftPrompt) && (
+          !(isStandalone && notifPermission === 'default' && showNotifSoftPrompt) && (
           <div className="fixed bottom-[74px] sm:bottom-[86px] left-0 right-0 z-[35] px-2.5 sm:px-6 pointer-events-none">
             <div className="max-w-md mx-auto pointer-events-auto bg-white/95 backdrop-blur-md border border-sky-200 rounded-2xl shadow-[0_8px_28px_rgba(0,0,0,0.12)] px-3.5 py-2.5 flex items-center justify-between gap-2.5 animate-[fadeIn_0.2s_ease-out]">
               <div className="flex items-center gap-2.5 min-w-0">
@@ -6226,9 +6375,19 @@ const App: React.FC = () => {
 
         <NotificationPermissionModal
           isOpen={isNotifModalOpen}
-          onClose={() => setIsNotifModalOpen(false)}
+          onClose={() => {
+            setIsNotifModalOpen(false);
+            if (notifPermission === 'default') {
+              dismissNotificationPrompt();
+            }
+          }}
           permission={notifPermission}
           prefs={notifPrefs}
+          markets={sortedMarkets.map((m) => ({
+            id: m.id,
+            name: m.name,
+            logoUrl: m.logoUrl,
+          }))}
           isWebPushActive={isWebPushActive}
           onRequestPermission={handleRequestNotificationPermission}
           onUpdatePrefs={handleUpdateNotifPrefs}

@@ -59,6 +59,7 @@ const writeStoredInstalledFlag = (installed: boolean): void => {
 
 export function usePWAInstall() {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [isStandalone, setIsStandalone] = useState<boolean>(() => checkIsStandalone());
   const [isInstalled, setIsInstalled] = useState<boolean>(() => checkIsStandalone() || readStoredInstalledFlag());
   const [isIOS, setIsIOS] = useState<boolean>(false);
 
@@ -66,7 +67,9 @@ export function usePWAInstall() {
     // Ensure Service Worker is registered for all visitors so Chrome enables PWA installability
     void registerNotificationServiceWorker();
 
-    if (checkIsStandalone()) {
+    const standaloneNow = checkIsStandalone();
+    setIsStandalone(standaloneNow);
+    if (standaloneNow) {
       writeStoredInstalledFlag(true);
       setIsInstalled(true);
     } else {
@@ -97,9 +100,12 @@ export function usePWAInstall() {
     const mediaQuery = window.matchMedia('(display-mode: standalone)');
     const handleDisplayModeChange = (e: MediaQueryListEvent) => {
       if (e.matches) {
+        setIsStandalone(true);
         writeStoredInstalledFlag(true);
         setIsInstalled(true);
         setDeferredPrompt(null);
+      } else {
+        setIsStandalone(checkIsStandalone());
       }
     };
 
@@ -139,6 +145,7 @@ export function usePWAInstall() {
   return {
     isInstallable: Boolean(deferredPrompt),
     isInstalled,
+    isStandalone,
     isIOS,
     install,
   };

@@ -1,16 +1,24 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, BellOff, BellRing, Check, ExternalLink, Heart, Moon, Sparkles, X } from 'lucide-react';
+import { Bell, BellOff, BellRing, Check, ExternalLink, Heart, Moon, Sparkles, Store, X } from 'lucide-react';
 import {
   NotificationPermissionStatus,
   NotificationPreferences,
   isEmbeddedPreviewFrame,
+  isMarketSelectedForNotifications,
 } from '../utils/notifications';
+
+export interface NotificationMarketOption {
+  id: string;
+  name: string;
+  logoUrl?: string;
+}
 
 interface NotificationPermissionModalProps {
   isOpen: boolean;
   onClose: () => void;
   permission: NotificationPermissionStatus;
   prefs: NotificationPreferences;
+  markets?: NotificationMarketOption[];
   isWebPushActive?: boolean;
   onRequestPermission: () => Promise<NotificationPermissionStatus>;
   onUpdatePrefs: (next: NotificationPreferences) => void;
@@ -21,6 +29,7 @@ const NotificationPermissionModal: React.FC<NotificationPermissionModalProps> = 
   onClose,
   permission,
   prefs,
+  markets = [],
   isWebPushActive = false,
   onRequestPermission,
   onUpdatePrefs,
@@ -53,6 +62,36 @@ const NotificationPermissionModal: React.FC<NotificationPermissionModalProps> = 
   const isDenied = permission === 'denied';
   const isUnsupported = permission === 'unsupported';
 
+  const allMarketIds = markets.map((m) => m.id);
+  const selectedMarketCount =
+    prefs.selectedMarketIds === null
+      ? markets.length
+      : markets.filter((m) => prefs.selectedMarketIds?.includes(m.id)).length;
+  const isAllMarketsSelected =
+    prefs.selectedMarketIds === null || (markets.length > 0 && selectedMarketCount === markets.length);
+
+  const handleToggleMarket = (marketId: string) => {
+    const currentSet = new Set(prefs.selectedMarketIds === null ? allMarketIds : prefs.selectedMarketIds);
+    if (currentSet.has(marketId)) {
+      currentSet.delete(marketId);
+    } else {
+      currentSet.add(marketId);
+    }
+    const nextIds = allMarketIds.filter((id) => currentSet.has(id));
+    onUpdatePrefs({
+      ...prefs,
+      selectedMarketIds: nextIds.length === markets.length && markets.length > 0 ? null : nextIds,
+    });
+  };
+
+  const handleSelectAllToggle = () => {
+    if (isAllMarketsSelected) {
+      onUpdatePrefs({ ...prefs, selectedMarketIds: [] });
+    } else {
+      onUpdatePrefs({ ...prefs, selectedMarketIds: null });
+    }
+  };
+
   return (
     <div
       className="fixed inset-0 z-[130] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-[fadeIn_0.16s_ease-out]"
@@ -62,10 +101,10 @@ const NotificationPermissionModal: React.FC<NotificationPermissionModalProps> = 
       aria-labelledby="notif-modal-title"
     >
       <div
-        className="bg-white rounded-2xl w-full max-w-md shadow-2xl border border-gray-100 overflow-hidden"
+        className="bg-white rounded-2xl w-full max-w-md shadow-2xl border border-gray-100 overflow-hidden max-h-[90vh] flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between gap-3 bg-gradient-to-r from-emerald-50/80 to-white">
+        <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between gap-3 bg-gradient-to-r from-emerald-50/80 to-white shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <div
               className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border ${
@@ -103,7 +142,7 @@ const NotificationPermissionModal: React.FC<NotificationPermissionModalProps> = 
           </button>
         </div>
 
-        <div className="p-5 space-y-4">
+        <div className="p-5 space-y-4 overflow-y-auto">
           {/* Permission Status Banner */}
           <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-gray-50 border border-gray-200/80">
             <span className="text-xs font-bold text-gray-600">Brauzer icazəsi:</span>
@@ -137,7 +176,7 @@ const NotificationPermissionModal: React.FC<NotificationPermissionModalProps> = 
                 </div>
                 <div className="flex items-start gap-2.5">
                   <Heart className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                  <span>Seçilmiş məhsullar və sabah başlayan kampaniyalar barədə bildiriş əldə edin.</span>
+                  <span>Seçilmiş marketlər üzrə yenilikləri tək bir toplu bildirişdə əldə edin.</span>
                 </div>
               </div>
 
@@ -188,40 +227,115 @@ const NotificationPermissionModal: React.FC<NotificationPermissionModalProps> = 
               </button>
 
               {prefs.enabled && (
-                <div className="space-y-2">
-                  <button
-                    type="button"
-                    onClick={() => onUpdatePrefs({ ...prefs, newDiscounts: !prefs.newDiscounts })}
-                    className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-gray-50 hover:bg-gray-100/80 border border-gray-200/70 transition-colors cursor-pointer text-left"
-                  >
-                    <span className="text-xs sm:text-[13px] font-bold text-gray-800">Yeni endirim kataloqları</span>
-                    <span
-                      className={`w-5 h-5 rounded-md flex items-center justify-center border ${
-                        prefs.newDiscounts
-                          ? 'bg-emerald-600 border-emerald-600 text-white'
-                          : 'bg-white border-gray-300 text-transparent'
-                      }`}
+                <div className="space-y-3">
+                  <div className="space-y-2">
+                    <button
+                      type="button"
+                      onClick={() => onUpdatePrefs({ ...prefs, newDiscounts: !prefs.newDiscounts })}
+                      className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-gray-50 hover:bg-gray-100/80 border border-gray-200/70 transition-colors cursor-pointer text-left"
                     >
-                      <Check className="w-3.5 h-3.5 stroke-[3]" />
-                    </span>
-                  </button>
+                      <span className="text-xs sm:text-[13px] font-bold text-gray-800">Yeni endirim kataloqları</span>
+                      <span
+                        className={`w-5 h-5 rounded-md flex items-center justify-center border ${
+                          prefs.newDiscounts
+                            ? 'bg-emerald-600 border-emerald-600 text-white'
+                            : 'bg-white border-gray-300 text-transparent'
+                        }`}
+                      >
+                        <Check className="w-3.5 h-3.5 stroke-[3]" />
+                      </span>
+                    </button>
 
-                  <button
-                    type="button"
-                    onClick={() => onUpdatePrefs({ ...prefs, favoriteAlerts: !prefs.favoriteAlerts })}
-                    className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-gray-50 hover:bg-gray-100/80 border border-gray-200/70 transition-colors cursor-pointer text-left"
-                  >
-                    <span className="text-xs sm:text-[13px] font-bold text-gray-800">Sabahkı kampaniya və seçilənlər</span>
-                    <span
-                      className={`w-5 h-5 rounded-md flex items-center justify-center border ${
-                        prefs.favoriteAlerts
-                          ? 'bg-emerald-600 border-emerald-600 text-white'
-                          : 'bg-white border-gray-300 text-transparent'
-                      }`}
+                    <button
+                      type="button"
+                      onClick={() => onUpdatePrefs({ ...prefs, favoriteAlerts: !prefs.favoriteAlerts })}
+                      className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-gray-50 hover:bg-gray-100/80 border border-gray-200/70 transition-colors cursor-pointer text-left"
                     >
-                      <Check className="w-3.5 h-3.5 stroke-[3]" />
-                    </span>
-                  </button>
+                      <span className="text-xs sm:text-[13px] font-bold text-gray-800">Sabahkı kampaniya və seçilənlər</span>
+                      <span
+                        className={`w-5 h-5 rounded-md flex items-center justify-center border ${
+                          prefs.favoriteAlerts
+                            ? 'bg-emerald-600 border-emerald-600 text-white'
+                            : 'bg-white border-gray-300 text-transparent'
+                        }`}
+                      >
+                        <Check className="w-3.5 h-3.5 stroke-[3]" />
+                      </span>
+                    </button>
+                  </div>
+
+                  {/* Per-market selector */}
+                  {markets.length > 0 && (
+                    <div className="p-3.5 rounded-xl bg-gray-50/90 border border-gray-200/80 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <Store className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                          <span className="text-xs font-extrabold text-gray-800 truncate">
+                            Hansı marketlərdən bildiriş gəlsin?
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleSelectAllToggle}
+                          className="text-[11px] font-bold text-emerald-700 hover:text-emerald-800 shrink-0 cursor-pointer"
+                        >
+                          {isAllMarketsSelected ? 'Hamısını ləğv et' : 'Hamısını seç'}
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {markets.map((market) => {
+                          const checked = isMarketSelectedForNotifications(market.id, prefs);
+                          return (
+                            <button
+                              key={market.id}
+                              type="button"
+                              onClick={() => handleToggleMarket(market.id)}
+                              className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border text-left transition-colors cursor-pointer ${
+                                checked
+                                  ? 'bg-white border-emerald-300 text-gray-900 shadow-2xs'
+                                  : 'bg-gray-100/70 border-gray-200/70 text-gray-500 hover:bg-white'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                {market.logoUrl ? (
+                                  <img
+                                    src={market.logoUrl}
+                                    alt=""
+                                    className="w-4 h-4 rounded object-contain shrink-0 bg-white"
+                                  />
+                                ) : (
+                                  <span className="w-4 h-4 rounded bg-emerald-100 text-emerald-700 text-[9px] font-black flex items-center justify-center shrink-0">
+                                    {market.name.slice(0, 1).toUpperCase()}
+                                  </span>
+                                )}
+                                <span className="text-xs font-bold truncate">{market.name}</span>
+                              </div>
+                              <span
+                                className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 ${
+                                  checked
+                                    ? 'bg-emerald-600 border-emerald-600 text-white'
+                                    : 'bg-white border-gray-300 text-transparent'
+                                }`}
+                              >
+                                <Check className="w-3 h-3 stroke-[3]" />
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {selectedMarketCount === 0 ? (
+                        <p className="text-[11px] font-bold text-amber-700">
+                          Heç bir market seçilməyib — bildiriş göndərilməyəcək.
+                        </p>
+                      ) : (
+                        <p className="text-[11px] font-medium text-gray-500">
+                          Seçilən marketlər üzrə yeniliklər ayrı-ayrı deyil, tək toplu bildirişdə göndərilir.
+                        </p>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 

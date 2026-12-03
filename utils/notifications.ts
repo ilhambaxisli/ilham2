@@ -11,6 +11,8 @@ export interface NotificationPreferences {
   enabled: boolean;
   newDiscounts: boolean;
   favoriteAlerts: boolean;
+  /** null means all markets are selected; array restricts notifications to listed market IDs */
+  selectedMarketIds: string[] | null;
 }
 
 export interface WebPushSyncResult {
@@ -26,6 +28,7 @@ const DEFAULT_PREFS: NotificationPreferences = {
   enabled: true,
   newDiscounts: true,
   favoriteAlerts: true,
+  selectedMarketIds: null,
 };
 
 let swRegistrationPromise: Promise<ServiceWorkerRegistration | null> | null = null;
@@ -61,6 +64,22 @@ export const getNotificationPermissionStatus = (): NotificationPermissionStatus 
   return 'default';
 };
 
+const normalizeSelectedMarketIds = (raw: unknown): string[] | null => {
+  if (raw === null || raw === undefined) return null;
+  if (!Array.isArray(raw)) return null;
+  const cleaned: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (trimmed && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      cleaned.push(trimmed);
+    }
+  }
+  return cleaned;
+};
+
 export const loadNotificationPreferences = (): NotificationPreferences => {
   try {
     const raw = localStorage.getItem(PREFS_STORAGE_KEY);
@@ -70,6 +89,7 @@ export const loadNotificationPreferences = (): NotificationPreferences => {
       enabled: typeof parsed?.enabled === 'boolean' ? parsed.enabled : true,
       newDiscounts: typeof parsed?.newDiscounts === 'boolean' ? parsed.newDiscounts : true,
       favoriteAlerts: typeof parsed?.favoriteAlerts === 'boolean' ? parsed.favoriteAlerts : true,
+      selectedMarketIds: normalizeSelectedMarketIds(parsed?.selectedMarketIds),
     };
   } catch {
     return { ...DEFAULT_PREFS };
@@ -82,6 +102,30 @@ export const saveNotificationPreferences = (prefs: NotificationPreferences): voi
   } catch {
     // Ignore storage errors
   }
+};
+
+export const isMarketSelectedForNotifications = (
+  marketId: string,
+  prefs: NotificationPreferences
+): boolean => {
+  if (prefs.selectedMarketIds === null) return true;
+  return prefs.selectedMarketIds.includes(marketId);
+};
+
+export const formatCombinedMarketSummary = (
+  items: Array<{ name: string; count: number }>,
+  maxListed: number = 4
+): string => {
+  const valid = items
+    .filter((item) => item.count > 0 && item.name.trim().length > 0)
+    .sort((a, b) => b.count - a.count);
+  if (valid.length === 0) return '';
+  const head = valid.slice(0, maxListed).map((item) => `${item.name.trim()} ${item.count}`);
+  const remaining = valid.length - head.length;
+  if (remaining > 0) {
+    return `${head.join(', ')} və daha ${remaining} market`;
+  }
+  return head.join(', ');
 };
 
 export const isNotificationPromptDismissed = (): boolean => {

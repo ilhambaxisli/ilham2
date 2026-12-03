@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { BellRing, CheckCircle2, Eye, EyeOff, KeyRound, Loader2, Moon, Send, Sparkles, X, AlertCircle } from 'lucide-react';
+import { BellRing, CheckCircle2, ChevronDown, ChevronUp, Eye, EyeOff, KeyRound, Loader2, Moon, Send, Sparkles, Store, X, AlertCircle } from 'lucide-react';
 import { sendBroadcastPush, SendBroadcastPushResult } from '../services/supabase';
-import { getAzerbaijanTimeInfo } from '../utils/notifications';
+import { formatCombinedMarketSummary, getAzerbaijanTimeInfo } from '../utils/notifications';
 
 interface MarketLinkOption {
   id: string;
@@ -45,6 +45,8 @@ const AdminPushModal: React.FC<AdminPushModalProps> = ({
   const [title, setTitle] = useState('endirim.net – Yeni Endirimlər!');
   const [body, setBody] = useState('');
   const [targetUrl, setTargetUrl] = useState('/');
+  const [showBatchBuilder, setShowBatchBuilder] = useState(false);
+  const [marketCounts, setMarketCounts] = useState<Record<string, string>>({});
   const [adminSecret, setAdminSecret] = useState(() => {
     try {
       return localStorage.getItem(SECRET_STORAGE_KEY) || '';
@@ -86,6 +88,35 @@ const AdminPushModal: React.FC<AdminPushModalProps> = ({
   }, [isOpen, isSending, onClose]);
 
   if (!isOpen) return null;
+
+  const batchEntries = marketOptions
+    .map((m) => ({
+      market: m,
+      count: Math.max(0, Number.parseInt(marketCounts[m.id] || '0', 10) || 0),
+    }))
+    .filter((entry) => entry.count > 0);
+  const batchTotalCount = batchEntries.reduce((sum, entry) => sum + entry.count, 0);
+
+  const handleApplyBatchSummary = () => {
+    if (batchEntries.length === 0 || batchTotalCount <= 0) return;
+    const summaryText = formatCombinedMarketSummary(
+      batchEntries.map((entry) => ({ name: entry.market.name, count: entry.count })),
+      5
+    );
+    if (batchEntries.length === 1) {
+      const only = batchEntries[0];
+      setTitle(`${only.market.name} – ${only.count} yeni endirim!`);
+      setBody(`${only.market.name}: ${only.count} yeni endirimli məhsul əlavə edildi.`);
+      setTargetUrl(only.market.path);
+    } else {
+      setTitle(`endirim.net – ${batchTotalCount} yeni endirim!`);
+      setBody(`${summaryText} yeni endirimli məhsul əlavə edildi.`);
+      setTargetUrl('/');
+    }
+    setResult(null);
+    setValidationError('');
+    setShowBatchBuilder(false);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -199,7 +230,73 @@ const AdminPushModal: React.FC<AdminPushModalProps> = ({
                   {tpl.label}
                 </button>
               ))}
+              <button
+                type="button"
+                onClick={() => setShowBatchBuilder((prev) => !prev)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-gray-100 hover:bg-gray-200 text-gray-800 border border-gray-200 transition-colors cursor-pointer"
+              >
+                <Store className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Market toplu xülasəsi</span>
+                {showBatchBuilder ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+              </button>
             </div>
+
+            {showBatchBuilder && marketOptions.length > 0 && (
+              <div className="mt-2.5 p-3 rounded-xl bg-gray-50 border border-gray-200/80 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-gray-700">
+                    Əlavə olunan məhsul sayını daxil edin (tək bildirişə birləşdiriləcək):
+                  </span>
+                  {batchTotalCount > 0 && (
+                    <span className="text-[11px] font-extrabold text-emerald-700 shrink-0">
+                      Cəmi: {batchTotalCount}
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-40 overflow-y-auto pr-0.5">
+                  {marketOptions.map((m) => (
+                    <label
+                      key={m.id}
+                      className="flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-lg bg-white border border-gray-200 text-xs"
+                    >
+                      <span className="font-bold text-gray-800 truncate">{m.name}</span>
+                      <input
+                        type="number"
+                        min={0}
+                        step={1}
+                        inputMode="numeric"
+                        value={marketCounts[m.id] || ''}
+                        onChange={(e) =>
+                          setMarketCounts((prev) => ({
+                            ...prev,
+                            [m.id]: e.target.value,
+                          }))
+                        }
+                        placeholder="0"
+                        className="w-14 text-right px-1.5 py-0.5 rounded border border-gray-200 focus:border-emerald-500 outline-none text-xs font-bold text-gray-900"
+                      />
+                    </label>
+                  ))}
+                </div>
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setMarketCounts({})}
+                    className="px-2.5 py-1.5 rounded-lg text-xs font-bold text-gray-600 hover:bg-gray-200 transition-colors cursor-pointer"
+                  >
+                    Təmizlə
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleApplyBatchSummary}
+                    disabled={batchTotalCount <= 0}
+                    className="px-3 py-1.5 rounded-lg text-xs font-extrabold bg-emerald-600 hover:bg-emerald-700 text-white transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    Tək bildirişə yığ
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Title */}
