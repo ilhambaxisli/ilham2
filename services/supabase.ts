@@ -3,11 +3,15 @@ import { SupabaseConfig, MarketData, BannerData, UpcomingCampaign } from '../typ
 import { normalizeUpcomingCampaignList } from '../utils/upcomingCampaigns';
 
 let supabase: SupabaseClient | null = null;
+let activeSupabaseUrl = '';
+let activeSupabaseKey = '';
 
 export const initializeSupabase = (config: SupabaseConfig) => {
   try {
     if (!config.supabaseUrl || !config.supabaseKey) return false;
-    supabase = createClient(config.supabaseUrl, config.supabaseKey);
+    activeSupabaseUrl = config.supabaseUrl.trim().replace(/\/+$/, '');
+    activeSupabaseKey = config.supabaseKey.trim();
+    supabase = createClient(activeSupabaseUrl, activeSupabaseKey);
     return true;
   } catch (error) {
     console.error("Supabase initialization error:", error);
@@ -238,4 +242,154 @@ export const saveAllAds = async (
     return false;
   }
   return true;
+};
+
+// --- Web Push (Supabase Edge Function & Subscriptions) ---
+
+export interface PushSubscriptionRecord {
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  userAgent?: string;
+}
+
+export interface SendBroadcastPushParams {
+  title: string;
+  body: string;
+  url?: string;
+  tag?: string;
+  adminSecret: string;
+}
+
+export interface SendBroadcastPushResult {
+  ok: boolean;
+  total?: number;
+  sent?: number;
+  failed?: number;
+  removed?: number;
+  error?: string;
+  statusCode?: number;
+}
+
+export const fetchVapidPublicKey = async (): Promise<{ configured: boolean; publicKey: string | null }> => {
+  if (!activeSupabaseUrl || !activeSupabaseKey) {
+    return { configured: false, publicKey: null };
+  }
+
+  try {
+    const res = await fetch(`${activeSupabaseUrl}/functions/v1/send-push`, {
+      method: 'GET',
+      headers: {
+        apikey: activeSupabaseKey,
+        Authorization: `Bearer ${activeSupabaseKey}`,
+      },
+    });
+    if (!res.ok) {
+      return { configured: false, publicKey: null };
+    }
+    const json = await res.json();
+    const key = typeof json?.publicKey === 'string' && json.publicKey.trim() ? json.publicKey.trim() : null;
+    return {
+      configured: Boolean(json?.configured && key),
+      publicKey: key,
+    };
+  } catch {
+    return { configured: false, publicKey: null };
+  }
+};
+
+export const savePushSubscription = async (record: PushSubscriptionRecord): Promise<boolean> => {
+  if (!supabase || !record.endpoint || !record.p256dh || !record.auth) return false;
+
+  try {
+    const { error } = await supabase.rpc('upsert_push_subscription', {
+      p_endpoint: record.endpoint,
+      p_p256dh: record.p256dh,
+      p_auth: record.auth,
+      p_user_agent: record.userAgent || null,
+    });
+    if (error) {
+      console.error('Error saving push subscription:', error);
+      return false;
+    }
+    return true;
+  } catch (error) {
+    console.error('Error saving push subscription:', error);
+    return false;
+  }
+};
+
+export const removePushSubscription = async (endpoint: string): Promise<boolean> => {
+  if (!supabase || !endpoint) return false;
+
+  try {
+    const { error } = await supabase.rpc('delete_push_subscription', {
+      p_endpoint: endpoint,
+    });
+    if (error) {
+      console.error('Error removing push subscription:', error);
+      return false;
+    }
+    return true;
+  } catch (error) {
+    console.error('Error removing push subscription:', error);
+    return false;
+  }
+};
+
+export const sendBroadcastPush = async ({
+  title,
+  body,
+  url = '/',
+  tag,
+  adminSecret,
+}: SendBroadcastPushParams): Promise<SendBroadcastPushResult> => {
+  if (!activeSupabaseUrl || !activeSupabaseKey) {
+    return { ok: false, error: 'Supabase bağlantısı aktiv deyil.' };
+  }
+
+  try {
+    const res = await fetch(`${activeSupabaseUrl}/functions/v1/send-push`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: activeSupabaseKey,
+        Authorization: `Bearer ${activeSupabaseKey}`,
+        'x-push-secret': adminSecret.trim(),
+      },
+      body: JSON.stringify({
+        title: title.trim(),
+        body: body.trim(),
+        url: url.trim() || '/',
+        tag: tag || `endirim-${Date.now()}`,
+      }),
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return {
+        ok: false,
+        statusCode: res.status,
+        error:
+          res.status === 401
+            ? 'Push Admin Şifrəsi yanlışdır.'
+            : typeof data?.error === 'string'
+              ? data.error
+              : `Xəta baş verdi (${res.status}).`,
+      };
+    }
+
+    return {
+      ok: true,
+      total: Number(data?.total ?? 0),
+      sent: Number(data?.sent ?? 0),
+      failed: Number(data?.failed ?? 0),
+      removed: Number(data?.removed ?? 0),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Edge Function ilə əlaqə qurulmadı.',
+    };
+  }
 };

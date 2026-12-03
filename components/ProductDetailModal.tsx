@@ -72,6 +72,7 @@ interface ProductImageSlideProps {
   alt: string;
   isExpired: boolean;
   compactHeight?: boolean;
+  comparisonCount?: number;
   children?: React.ReactNode;
 }
 
@@ -82,6 +83,7 @@ const ProductImageSlide: React.FC<ProductImageSlideProps> = ({
   alt,
   isExpired,
   compactHeight = false,
+  comparisonCount = 0,
   children,
 }) => {
   const [fallbackStep, setFallbackStep] = useState<0 | 1 | 2 | 3>(0);
@@ -98,8 +100,10 @@ const ProductImageSlide: React.FC<ProductImageSlideProps> = ({
         ? (secondaryFallbackSrc || fallbackSrc || src)
         : '';
 
+  const hasMultiComparison = compactHeight && comparisonCount > 1;
+
   return (
-    <div className={`relative w-full ${compactHeight ? 'h-56 sm:h-64' : 'h-52 sm:h-60'} bg-gray-50 flex items-center justify-center shrink-0 select-none overflow-hidden transition-[height] duration-150`}>
+    <div className={`relative w-full ${hasMultiComparison ? 'h-64 sm:h-72' : compactHeight ? 'h-56 sm:h-64' : 'h-52 sm:h-60'} bg-gray-50 flex items-center justify-center shrink-0 select-none overflow-hidden transition-[height] duration-150`}>
       {fallbackStep < 3 && effectiveSrc ? (
         <img
           src={effectiveSrc}
@@ -115,7 +119,7 @@ const ProductImageSlide: React.FC<ProductImageSlideProps> = ({
               setFallbackStep(3);
             }
           }}
-          className={`w-full h-full ${compactHeight ? 'px-2 pb-2 pt-[78px] sm:pt-[86px]' : 'p-2'} object-contain mix-blend-multiply pointer-events-none select-none ${isExpired ? 'grayscale-[55%] opacity-85' : ''}`}
+          className={`w-full h-full ${hasMultiComparison ? 'px-2 pb-2 pt-[106px] sm:pt-[116px]' : compactHeight ? 'px-2 pb-2 pt-[78px] sm:pt-[86px]' : 'p-2'} object-contain mix-blend-multiply pointer-events-none select-none ${isExpired ? 'grayscale-[55%] opacity-85' : ''}`}
         />
       ) : (
         <div className="w-full h-full flex items-center justify-center text-gray-300">
@@ -1322,6 +1326,7 @@ const ProductDetailModalContent: React.FC<ProductDetailModalContentProps> = ({
                           alt={cleanName}
                           isExpired={isExpired}
                           compactHeight={slideComparisons.length > 0}
+                          comparisonCount={slideComparisons.length}
                         >
                           <>
                             {/* Double-tap Center Heart Burst Animation */}
@@ -1339,7 +1344,7 @@ const ProductDetailModalContent: React.FC<ProductDetailModalContentProps> = ({
                             )}
 
                             {/* Mobile TikTok quick up/down buttons */}
-                            <div className="sm:hidden absolute right-1.5 top-1/2 -translate-y-1/2 z-20 flex flex-col gap-1.5">
+                            <div className={`sm:hidden absolute right-1.5 ${slideComparisons.length > 1 ? 'top-[64%]' : 'top-1/2'} -translate-y-1/2 z-20 flex flex-col gap-1.5`}>
                               {idx > 0 && (
                                 <button
                                   type="button"
@@ -1362,11 +1367,10 @@ const ProductDetailModalContent: React.FC<ProductDetailModalContentProps> = ({
                               )}
                             </div>
 
-                            {/* Top Overlay on Image: Cheaper Alternatives ("Burada daha ucuz var") with single saving badge */}
+                            {/* Top Overlay on Image: Cheaper Alternatives ("Burada daha ucuz var") in a single stacked frame */}
                             {slideComparisons.length > 0 && (() => {
                               const topComparisons = slideComparisons.slice(0, 2);
                               const maxSaving = slideComparisons[0]?.diff ?? 0;
-                              const isSingle = topComparisons.length === 1;
                               return (
                                 <div className="absolute top-1.5 left-2 right-2 z-20 flex flex-col gap-1 pointer-events-auto">
                                   <div className="flex items-center justify-between gap-2 px-0.5">
@@ -1379,20 +1383,20 @@ const ProductDetailModalContent: React.FC<ProductDetailModalContentProps> = ({
                                     </span>
                                   </div>
 
-                                  {isSingle ? (() => {
-                                    const compItem = topComparisons[0];
-                                    return (
+                                  <div className="w-full rounded-xl bg-white/95 backdrop-blur-xs border border-emerald-400/90 shadow-sm overflow-hidden divide-y divide-emerald-100">
+                                    {topComparisons.map((compItem, cIdx) => (
                                       <button
+                                        key={cIdx}
                                         type="button"
                                         onClick={(e) => {
                                           e.stopPropagation();
                                           openPriceComparisonPopup(p, explicitImgUrl, compItem.marketId);
                                         }}
-                                        className="w-full px-2.5 py-1.5 rounded-xl bg-white/95 hover:bg-emerald-50 backdrop-blur-xs border border-emerald-400/90 shadow-sm transition-all active:scale-[0.98] cursor-pointer flex items-center justify-between gap-2 text-left group touch-pan-y"
+                                        className="w-full px-2.5 py-1.5 hover:bg-emerald-50 active:bg-emerald-100/70 transition-colors cursor-pointer flex items-center justify-between gap-2 text-left group touch-pan-y"
                                         title="Qiymət fərqini göstər"
                                       >
                                         <div className="flex items-center gap-2 min-w-0 flex-1">
-                                          <div className="w-7 h-7 rounded-lg bg-white border border-emerald-200/90 flex items-center justify-center overflow-hidden shadow-2xs shrink-0">
+                                          <div className={`${topComparisons.length > 1 ? 'w-6 h-6 rounded-md' : 'w-7 h-7 rounded-lg'} bg-white border border-emerald-200/90 flex items-center justify-center overflow-hidden shadow-2xs shrink-0`}>
                                             {compItem.logoUrl ? (
                                               <img src={compItem.logoUrl} alt={compItem.marketName} className="w-full h-full object-contain p-0.5" />
                                             ) : (
@@ -1411,43 +1415,8 @@ const ProductDetailModalContent: React.FC<ProductDetailModalContentProps> = ({
                                           <ArrowRight className="w-3.5 h-3.5 text-emerald-600 group-hover:translate-x-0.5 transition-transform shrink-0" />
                                         </div>
                                       </button>
-                                    );
-                                  })() : (
-                                    <div className="grid grid-cols-2 gap-1.5">
-                                      {topComparisons.map((compItem, cIdx) => (
-                                        <button
-                                          key={cIdx}
-                                          type="button"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            openPriceComparisonPopup(p, explicitImgUrl, compItem.marketId);
-                                          }}
-                                          className="px-2 py-1.5 rounded-xl bg-white/95 hover:bg-emerald-50 backdrop-blur-xs border border-emerald-300/90 shadow-sm transition-all active:scale-[0.98] cursor-pointer flex items-center justify-between gap-1.5 text-left group min-w-0 touch-pan-y"
-                                          title="Qiymət fərqini göstər"
-                                        >
-                                          <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                                            <div className="w-6 h-6 rounded-md bg-white border border-emerald-200/80 flex items-center justify-center overflow-hidden shadow-2xs shrink-0">
-                                              {compItem.logoUrl ? (
-                                                <img src={compItem.logoUrl} alt={compItem.marketName} className="w-full h-full object-contain p-0.5" />
-                                              ) : (
-                                                <span className="text-[10px] font-black text-emerald-700">{compItem.logoPlaceholder}</span>
-                                              )}
-                                            </div>
-                                            <span className="text-[11px] sm:text-xs font-black text-gray-900 truncate">
-                                              {compItem.marketName}
-                                            </span>
-                                          </div>
-
-                                          <div className="flex items-center gap-0.5 shrink-0">
-                                            <span className="text-xs sm:text-[13px] font-black text-emerald-700 leading-none whitespace-nowrap tabular-nums">
-                                              {compItem.product.newPrice} ₼
-                                            </span>
-                                            <ArrowRight className="w-3 h-3 text-emerald-600 group-hover:translate-x-0.5 transition-transform shrink-0" />
-                                          </div>
-                                        </button>
-                                      ))}
-                                    </div>
-                                  )}
+                                    ))}
+                                  </div>
                                 </div>
                               );
                             })()}

@@ -18,7 +18,8 @@ import {
   Clock,
   Download,
   Loader2,
-  Check
+  Check,
+  ShoppingCart
 } from 'lucide-react';
 
 interface ProductCardProps {
@@ -545,6 +546,8 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
   const explicitImageUrl = getExplicitProductImageUrl(product);
   const autoBingUrl = `https://tse2.mm.bing.net/th?q=${encodeURIComponent(product.productName + ' product')}&w=200&h=200&c=7&rs=1&p=0`;
   const [useFallbackBing, setUseFallbackBing] = useState(false);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const [isImageLoading, setIsImageLoading] = useState(true);
 
   useEffect(() => {
     setImageError(false);
@@ -552,6 +555,32 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
   }, [explicitImageUrl, product.productName]);
 
   const imageUrl = (explicitImageUrl && !useFallbackBing) ? explicitImageUrl : autoBingUrl;
+
+  useLayoutEffect(() => {
+    if (imageError) {
+      setIsImageLoading(false);
+      return;
+    }
+    const el = imgRef.current;
+    if (el && el.complete && el.naturalWidth > 0) {
+      setIsImageLoading(false);
+    } else {
+      setIsImageLoading(true);
+    }
+  }, [imageUrl, imageError]);
+
+  const handleImageLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
+    const img = e.currentTarget;
+    if (typeof img.decode === 'function') {
+      img.decode().catch(() => {}).finally(() => {
+        if (imgRef.current === img) {
+          setIsImageLoading(false);
+        }
+      });
+    } else {
+      setIsImageLoading(false);
+    }
+  };
   const rawEndDate = extractProductEndDate(product, catalogEndDate);
   const countdownInfo = calculateDaysLeft(rawEndDate);
   const isUpcoming = Boolean((product as any)._isUpcoming);
@@ -649,15 +678,40 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
                   : 'aspect-[6/5] w-full'}
           relative overflow-hidden bg-gray-50 flex items-center justify-center
         `}>
+          {!imageError && isImageLoading && (
+            <div className="absolute inset-0 z-[4] flex items-center justify-center bg-gray-50/95 pointer-events-none">
+              <div className="relative flex items-center justify-center">
+                <div className="absolute inset-0 bg-green-100 rounded-full blur-md opacity-70 animate-pulse" />
+                <ShoppingCart
+                  className={`relative ${
+                    isMiniRow || isMini
+                      ? 'w-5 h-5 sm:w-6 sm:h-6'
+                      : isThreeColMobile
+                        ? 'w-6 h-6 sm:w-7 sm:h-7'
+                        : 'w-8 h-8 sm:w-9 sm:h-9'
+                  } text-green-600 animate-spin`}
+                  strokeWidth={1.7}
+                />
+              </div>
+            </div>
+          )}
+
           {!imageError ? (
             <img 
+              ref={imgRef}
+              key={imageUrl}
               src={imageUrl} 
               alt={cleanName}
-              className={`w-full h-full object-contain object-center mix-blend-multiply group-hover:scale-105 transition-transform duration-500 ${isExpired ? 'grayscale-[55%] opacity-85' : ''}`}
+              className={`w-full h-full object-contain object-center mix-blend-multiply group-hover:scale-105 transition-[transform,opacity] duration-300 ${
+                isImageLoading ? 'opacity-0' : isExpired ? 'grayscale-[55%] opacity-85' : 'opacity-100'
+              }`}
+              onLoad={handleImageLoad}
               onError={() => {
                 if (explicitImageUrl && !useFallbackBing) {
                   setUseFallbackBing(true);
+                  setIsImageLoading(true);
                 } else {
+                  setIsImageLoading(false);
                   setImageError(true);
                 }
               }}
@@ -694,6 +748,7 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
 
           {/* Top Left: Market Badge (text or logo), Sabah badge, or "Ucuzu var" badge */}
           {(showTopLeftMarketBadge || hasCheaperAlternative || (isUpcoming && !isExpired)) && (() => {
+            const isTwoColCard = !isThreeColMobile && !isMini && !isListMode && !isRowOnMobile;
             const hasHeartOverImage = !isAdmin && Boolean(onToggleFavorite);
             const hasUpcomingBadge = isUpcoming && !isExpired;
             const topLeftMaxWidth = hasHeartOverImage
@@ -704,66 +759,92 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
                   : 'max-w-[calc(100%-2rem)] sm:max-w-[calc(100%-3rem)]'
               : 'max-w-[calc(100%-0.5rem)]';
 
+            const cheaperBadgeNode = hasCheaperAlternative ? (
+              isTwoColCard ? (
+                <span className="font-black text-emerald-700 leading-none tracking-tight select-none drop-shadow-[0_1px_1px_rgba(255,255,255,0.95)] text-[10.5px] sm:text-xs whitespace-nowrap">
+                  Daha Ucuzu Var
+                </span>
+              ) : (
+                <div
+                  className={`flex flex-col items-start text-left font-black text-emerald-700 leading-[1.05] tracking-tight select-none drop-shadow-[0_1px_1px_rgba(255,255,255,0.95)] ${
+                    isThreeColMobile
+                      ? 'text-[9.5px] min-[380px]:text-[10.5px] sm:text-xs'
+                      : isMini
+                        ? 'text-[9px] sm:text-[10px]'
+                        : 'text-[10.5px] sm:text-xs'
+                  }`}
+                >
+                  <span>Daha</span>
+                  <span>Ucuzu</span>
+                  <span>Var</span>
+                </div>
+              )
+            ) : null;
+
+            const marketBadgeNode = showMarketTextOnly && compactMarketLabel ? (
+              <span
+                className={`${isMini ? 'text-[9px] sm:text-[10px]' : isThreeColMobile ? 'text-[9.5px] sm:text-[11px]' : 'text-[10px] sm:text-[11px]'} font-black text-gray-800 bg-white/90 px-1.5 py-0.5 rounded-md border border-gray-200/80 leading-none tracking-tight shadow-2xs truncate max-w-full`}
+                title={marketName || compactMarketLabel}
+              >
+                {compactMarketLabel}
+              </span>
+            ) : !showMarketTextOnly && marketLogoUrl ? (
+              <div 
+                className={`${isMini ? 'w-5 h-5 sm:w-6 sm:h-6' : isThreeColMobile ? 'w-5 h-5 sm:w-7 sm:h-7' : 'w-6 h-6 sm:w-7 sm:h-7'} rounded-lg bg-white/95 backdrop-blur-xs p-0.5 shadow-sm border border-gray-100 flex items-center justify-center overflow-hidden shrink-0`}
+                title={marketName || "Market"}
+              >
+                <img src={marketLogoUrl} alt={marketName || "Market"} className="w-full h-full object-contain" />
+              </div>
+            ) : null;
+
+            const upcomingBadgeNode = hasUpcomingBadge ? (
+              <span
+                className={`bg-emerald-600 text-white font-black rounded-md shadow-xs tracking-tight leading-none flex items-center shrink-0 select-none ${
+                  isThreeColMobile
+                    ? 'text-[9px] sm:text-[11px] px-1.5 py-0.5'
+                    : isMini
+                      ? 'text-[8.5px] sm:text-[10px] px-1.5 py-0.5'
+                      : 'text-[10px] sm:text-[11px] md:text-xs px-1.5 sm:px-2 py-0.5'
+                }`}
+              >
+                Sabah
+              </span>
+            ) : null;
+
             return (
-              <div className={`absolute ${isMini ? 'top-1 left-1' : 'top-1 left-1 sm:top-1.5 sm:left-1.5'} z-20 flex flex-row items-start gap-1 pointer-events-none ${topLeftMaxWidth}`}>
-                {hasUpcomingBadge && (
-                  <span
-                    className={`bg-emerald-600 text-white font-black rounded-md shadow-xs tracking-tight leading-none flex items-center shrink-0 select-none ${
-                      isThreeColMobile
-                        ? 'text-[9px] sm:text-[11px] px-1.5 py-0.5'
-                        : isMini
-                          ? 'text-[8.5px] sm:text-[10px] px-1.5 py-0.5'
-                          : 'text-[10px] sm:text-[11px] md:text-xs px-1.5 sm:px-2 py-0.5'
-                    }`}
-                  >
-                    Sabah
-                  </span>
-                )}
-
-                {showMarketTextOnly && compactMarketLabel ? (
-                  <span
-                    className={`${isMini ? 'text-[9px] sm:text-[10px]' : isThreeColMobile ? 'text-[9.5px] sm:text-[11px]' : 'text-[10px] sm:text-[11px]'} font-black text-gray-800 bg-white/90 px-1.5 py-0.5 rounded-md border border-gray-200/80 leading-none tracking-tight shadow-2xs truncate max-w-full`}
-                    title={marketName || compactMarketLabel}
-                  >
-                    {compactMarketLabel}
-                  </span>
-                ) : !showMarketTextOnly && marketLogoUrl ? (
-                  <div 
-                    className={`${isMini ? 'w-5 h-5 sm:w-6 sm:h-6' : isThreeColMobile ? 'w-5 h-5 sm:w-7 sm:h-7' : 'w-6 h-6 sm:w-7 sm:h-7'} rounded-lg bg-white/95 backdrop-blur-xs p-0.5 shadow-sm border border-gray-100 flex items-center justify-center overflow-hidden shrink-0`}
-                    title={marketName || "Market"}
-                  >
-                    <img src={marketLogoUrl} alt={marketName || "Market"} className="w-full h-full object-contain" />
-                  </div>
-                ) : null}
-
-                {hasCheaperAlternative && (
-                  <div
-                    className={`flex flex-col items-start text-left font-black text-emerald-700 leading-[1.05] tracking-tight select-none drop-shadow-[0_1px_1px_rgba(255,255,255,0.95)] ${
-                      isThreeColMobile
-                        ? 'text-[9.5px] min-[380px]:text-[10.5px] sm:text-xs'
-                        : isMini
-                          ? 'text-[9px] sm:text-[10px]'
-                          : 'text-[10.5px] sm:text-xs'
-                    }`}
-                  >
-                    <span>Daha</span>
-                    <span>Ucuzu</span>
-                    <span>Var</span>
-                  </div>
+              <div
+                className={`absolute ${isMini ? 'top-1 left-1' : 'top-1 left-1 sm:top-1.5 sm:left-1.5'} z-20 flex ${
+                  isTwoColCard ? 'flex-col items-start gap-1' : 'flex-row items-start gap-1'
+                } pointer-events-none ${topLeftMaxWidth}`}
+              >
+                {isTwoColCard ? (
+                  <>
+                    {cheaperBadgeNode}
+                    {marketBadgeNode}
+                    {upcomingBadgeNode}
+                  </>
+                ) : (
+                  <>
+                    {upcomingBadgeNode}
+                    {marketBadgeNode}
+                    {cheaperBadgeNode}
+                  </>
                 )}
               </div>
             );
           })()}
 
-          {/* Countdown Badge: Left-center white/black 'x günə bitir' in 2-col mode; bottom-left icon badge in 3-col/other modes */}
+          {/* Countdown Badge: Left-center translucent yellow/white 'x günə bitir' in 2-col mode; bottom-left icon badge in 3-col/other modes */}
           {!isUpcoming && !hideCountdown && countdownInfo && countdownInfo.daysLeft >= 0 && (
             !isThreeColMobile && !isMini && !isListMode && !isRowOnMobile ? (
               <div
                 className="absolute left-0 top-1/2 -translate-y-1/2 z-10 pointer-events-none"
                 title={`Bitmə tarixi: ${countdownInfo.formattedDate} (${countdownInfo.daysLeft === 0 ? 'Bu gün bitir' : `${countdownInfo.daysLeft} gün qaldı`})`}
               >
-                <span className="inline-flex items-center bg-white/95 text-black border-y border-r border-gray-200/90 font-black rounded-r-md shadow-sm tracking-tight leading-none whitespace-nowrap select-none text-xs min-[380px]:text-[12.5px] sm:text-[13px] pl-1.5 pr-2 sm:pl-2 sm:pr-2.5 py-1 sm:py-1.5">
-                  {countdownInfo.daysLeft === 0 ? 'Bu gün bitir' : `${countdownInfo.daysLeft} günə bitir`}
+                <span className="inline-flex items-center bg-yellow-500/80 backdrop-blur-[2px] text-white border-y border-r border-yellow-400/60 font-black rounded-r-md shadow-sm tracking-tight leading-none whitespace-nowrap select-none text-xs min-[380px]:text-[12.5px] sm:text-[13px] pl-1.5 pr-2 sm:pl-2 sm:pr-2.5 py-1 sm:py-1.5">
+                  <span className="drop-shadow-[0_1px_1px_rgba(0,0,0,0.3)]">
+                    {countdownInfo.daysLeft === 0 ? 'Bu gün bitir' : `${countdownInfo.daysLeft} günə bitir`}
+                  </span>
                 </span>
               </div>
             ) : (

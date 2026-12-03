@@ -17,6 +17,8 @@ import OpportunityInstagramModal, { exportOpportunityPosterPng, exportGeneralPro
 import BannerEditorModal, { normalizeAdLinkUrl, AdManagerTab } from './components/BannerEditorModal';
 import MarketOrderModal from './components/MarketOrderModal';
 import PriceGuessGameModal from './components/PriceGuessGameModal';
+import NotificationPermissionModal from './components/NotificationPermissionModal';
+import AdminPushModal from './components/AdminPushModal';
 import HtmlAdFrame from './components/HtmlAdFrame';
 import { MarketData, DiscountProduct, SupabaseConfig, Catalog, FavoriteItem, BannerData, UpcomingCampaign } from './types';
 import {
@@ -28,8 +30,22 @@ import {
   resolveMarketForCampaign,
   shouldAutoPromoteCampaign,
 } from './utils/upcomingCampaigns';
+import {
+  NotificationPermissionStatus,
+  NotificationPreferences,
+  dismissNotificationPrompt,
+  getNotificationPermissionStatus,
+  isNotificationPromptDismissed,
+  loadNotificationPreferences,
+  registerNotificationServiceWorker,
+  requestAppNotificationPermission,
+  saveNotificationPreferences,
+  sendBrowserNotification,
+  syncDeviceWebPushSubscription,
+  unsubscribeDeviceFromWebPush,
+} from './utils/notifications';
 import * as supabaseService from './services/supabase';
-import { RefreshCw, ShoppingBag, ArrowRight, Loader2, Plus, Trash2, Search, Database, Home, ChevronRight, Store, Grid3x3, Grid2x2, XCircle, ChevronUp, ChevronDown, Edit, Pencil, Calendar, Clock, AlertTriangle, CheckCircle2, ShoppingCart, TrendingDown, ArrowLeft, ArrowUp, Heart, X, Check, ChevronLeft, Sparkles, Tag, Percent, Download, Megaphone, Layers } from 'lucide-react';
+import { RefreshCw, ShoppingBag, ArrowRight, Loader2, Plus, Trash2, Search, Database, Home, ChevronRight, Store, Grid3x3, Grid2x2, XCircle, ChevronUp, ChevronDown, Edit, Pencil, Calendar, Clock, AlertTriangle, CheckCircle2, ShoppingCart, TrendingDown, ArrowLeft, ArrowUp, Heart, X, Check, ChevronLeft, Sparkles, Tag, Percent, Download, Megaphone, Layers, BellRing } from 'lucide-react';
 
 const INITIAL_MARKETS: MarketData[] = [
   {
@@ -592,6 +608,8 @@ const App: React.FC = () => {
       return saved ? JSON.parse(saved) : [];
     } catch (e) { return []; }
   });
+  const favoritesRef = useRef<FavoriteItem[]>(favorites);
+  favoritesRef.current = favorites;
 
   useEffect(() => {
     try { localStorage.setItem('endirim_favorites', JSON.stringify(favorites)); }
@@ -609,6 +627,103 @@ const App: React.FC = () => {
   });
   const [isMarketOrderModalOpen, setIsMarketOrderModalOpen] = useState(false);
   const [isPriceGameOpen, setIsPriceGameOpen] = useState(false);
+  const [isNotifModalOpen, setIsNotifModalOpen] = useState(false);
+  const [isAdminPushModalOpen, setIsAdminPushModalOpen] = useState(false);
+  const [notifPermission, setNotifPermission] = useState<NotificationPermissionStatus>(() => getNotificationPermissionStatus());
+  const [notifPrefs, setNotifPrefs] = useState<NotificationPreferences>(() => loadNotificationPreferences());
+  const [isWebPushActive, setIsWebPushActive] = useState<boolean>(false);
+  const [showNotifSoftPrompt, setShowNotifSoftPrompt] = useState<boolean>(false);
+  const notifPermissionRef = useRef<NotificationPermissionStatus>(notifPermission);
+  notifPermissionRef.current = notifPermission;
+  const notifPrefsRef = useRef<NotificationPreferences>(notifPrefs);
+  notifPrefsRef.current = notifPrefs;
+  const hasInitialCloudMarketSnapshotRef = useRef<boolean>(false);
+  const lastNotifiedMarketUpdateKeyRef = useRef<string>('');
+  const hasInitialCloudBannersSnapshotRef = useRef<boolean>(false);
+  const lastNotifiedUpcomingKeyRef = useRef<string>('');
+
+  useEffect(() => {
+    let cancelled = false;
+    if (notifPermission === 'granted') {
+      void registerNotificationServiceWorker();
+      if (notifPrefs.enabled && isCloudConnected) {
+        void syncDeviceWebPushSubscription().then((res) => {
+          if (!cancelled) {
+            setIsWebPushActive(res.subscribed);
+          }
+        });
+      } else if (!notifPrefs.enabled) {
+        setIsWebPushActive(false);
+      }
+    } else {
+      setIsWebPushActive(false);
+    }
+
+    const syncPerm = () => {
+      setNotifPermission(getNotificationPermissionStatus());
+    };
+    window.addEventListener('focus', syncPerm);
+    document.addEventListener('visibilitychange', syncPerm);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('focus', syncPerm);
+      document.removeEventListener('visibilitychange', syncPerm);
+    };
+  }, [notifPermission, notifPrefs.enabled, isCloudConnected]);
+
+  useEffect(() => {
+    if (isLoading || notifPermission !== 'default' || isNotificationPromptDismissed()) {
+      setShowNotifSoftPrompt(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (getNotificationPermissionStatus() === 'default' && !isNotificationPromptDismissed()) {
+        setShowNotifSoftPrompt(true);
+      }
+    }, 2800);
+    return () => window.clearTimeout(timer);
+  }, [isLoading, notifPermission]);
+
+  const handleRequestNotificationPermission = useCallback(async (): Promise<NotificationPermissionStatus> => {
+    const nextStatus = await requestAppNotificationPermission();
+    setNotifPermission(nextStatus);
+    if (nextStatus === 'granted') {
+      const updatedPrefs = loadNotificationPreferences();
+      setNotifPrefs(updatedPrefs);
+      setShowNotifSoftPrompt(false);
+      dismissNotificationPrompt();
+      const pushRes = await syncDeviceWebPushSubscription();
+      setIsWebPushActive(pushRes.subscribed);
+    } else if (nextStatus === 'denied') {
+      setShowNotifSoftPrompt(false);
+      dismissNotificationPrompt();
+      setIsWebPushActive(false);
+    }
+    return nextStatus;
+  }, []);
+
+  const handleUpdateNotifPrefs = useCallback((next: NotificationPreferences) => {
+    const prevEnabled = notifPrefsRef.current.enabled;
+    setNotifPrefs(next);
+    saveNotificationPreferences(next);
+    if (next.enabled !== prevEnabled && notifPermissionRef.current === 'granted') {
+      if (next.enabled) {
+        void syncDeviceWebPushSubscription().then((res) => setIsWebPushActive(res.subscribed));
+      } else {
+        setIsWebPushActive(false);
+        void unsubscribeDeviceFromWebPush();
+      }
+    }
+  }, []);
+
+  const handleSendTestNotification = useCallback(async (): Promise<boolean> => {
+    return sendBrowserNotification({
+      title: 'endirim.net – Endirim Bildirişləri',
+      body: 'Bildirişlər aktivdir! Yeni endirimlər əlavə olunduqda burada xəbər alacaqsınız.',
+      tag: 'endirim-test-notification',
+      url: '/',
+    });
+  }, []);
 
   useEffect(() => {
     try {
@@ -929,6 +1044,13 @@ const App: React.FC = () => {
       localStorage.setItem('endirim_product_view_mode', productViewMode);
     } catch (e) {}
   }, [productViewMode]);
+
+  const pendingViewModeAnchorRef = useRef<{
+    attr: 'data-ordered-idx' | 'data-search-card-key';
+    value: string;
+    beforeTop: number;
+  } | null>(null);
+  const viewModeAlignCleanupRef = useRef<(() => void) | null>(null);
   const [viewProduct, setViewProduct] = useState<{
     product: DiscountProduct;
     marketName: string;
@@ -1274,12 +1396,72 @@ const App: React.FC = () => {
       const unsubMarkets = supabaseService.subscribeToMarkets((data) => {
         setHasCloudMarketsArrived(true);
         if (Array.isArray(data) && data.length > 0) {
+          const prevMarkets = marketsRef.current;
           const migrated = migrateMarketData(data);
+
+          if (
+            hasInitialCloudMarketSnapshotRef.current &&
+            notifPermissionRef.current === 'granted' &&
+            notifPrefsRef.current.enabled &&
+            (notifPrefsRef.current.newDiscounts || notifPrefsRef.current.favoriteAlerts) &&
+            !isStreamingRef.current
+          ) {
+            const getMarketProductsList = (m: MarketData) =>
+              m.catalogs && m.catalogs.length > 0
+                ? m.catalogs.flatMap(c => c.products || [])
+                : (m.products || []);
+
+            const prevMarketMap = new Map<string, MarketData>(
+              prevMarkets.map(m => [m.id, m])
+            );
+            const updatedMarket = migrated.find(m => {
+              const prevCount = prevMarketMap.has(m.id) ? getMarketProductsList(prevMarketMap.get(m.id)!).length : 0;
+              return getMarketProductsList(m).length > prevCount;
+            });
+
+            if (updatedMarket) {
+              const prevProds = prevMarketMap.has(updatedMarket.id) ? getMarketProductsList(prevMarketMap.get(updatedMarket.id)!) : [];
+              const nextProds = getMarketProductsList(updatedMarket);
+              const addedCount = nextProds.length - prevProds.length;
+              const prevNames = new Set(prevProds.map(p => (p.name || '').trim().toLowerCase()));
+              const favNames = new Set(
+                favoritesRef.current.map(f => (f.product?.name || '').trim().toLowerCase()).filter(Boolean)
+              );
+              const matchedFavProd = notifPrefsRef.current.favoriteAlerts
+                ? nextProds.find(p => {
+                    const normalized = (p.name || '').trim().toLowerCase();
+                    return normalized && !prevNames.has(normalized) && favNames.has(normalized);
+                  })
+                : undefined;
+
+              const batchKey = `${updatedMarket.id}:${nextProds.length}`;
+              if (
+                addedCount > 0 &&
+                lastNotifiedMarketUpdateKeyRef.current !== batchKey &&
+                (notifPrefsRef.current.newDiscounts || Boolean(matchedFavProd))
+              ) {
+                lastNotifiedMarketUpdateKeyRef.current = batchKey;
+                void sendBrowserNotification({
+                  title: matchedFavProd
+                    ? `${updatedMarket.name} – Seçilmiş məhsulda endirim!`
+                    : `${updatedMarket.name} – Yeni endirimlər!`,
+                  body: matchedFavProd
+                    ? `"${matchedFavProd.name}" yeni kataloqda (${addedCount} məhsul əlavə olundu).`
+                    : `${addedCount} yeni endirimli məhsul kataloqa əlavə olundu.`,
+                  tag: `market-update-${updatedMarket.id}`,
+                  url: `/${getMarketSlug(updatedMarket)}`,
+                });
+              }
+            }
+          }
+
+          hasInitialCloudMarketSnapshotRef.current = true;
           marketsRef.current = migrated;
           setMarkets(migrated);
           try { localStorage.setItem('marketData_v2', JSON.stringify(migrated)); } catch (e) {}
           setIsLoading(false);
         } else {
+          hasInitialCloudMarketSnapshotRef.current = true;
           setIsLoading(false);
         }
       });
@@ -1307,12 +1489,38 @@ const App: React.FC = () => {
         } catch (e) {}
 
         if (hasUpcomingField && Array.isArray(nextUpcomingList)) {
+          const prevUpcoming = upcomingCampaignsRef.current;
           const normalizedUpcoming = normalizeUpcomingCampaignList(nextUpcomingList);
+
+          if (
+            hasInitialCloudBannersSnapshotRef.current &&
+            notifPermissionRef.current === 'granted' &&
+            notifPrefsRef.current.enabled &&
+            notifPrefsRef.current.favoriteAlerts
+          ) {
+            const prevIds = new Set(prevUpcoming.map(u => u.id));
+            const newVisibleCampaign = normalizedUpcoming.find(u => u.isVisible !== false && !prevIds.has(u.id));
+            if (newVisibleCampaign && lastNotifiedUpcomingKeyRef.current !== newVisibleCampaign.id) {
+              lastNotifiedUpcomingKeyRef.current = newVisibleCampaign.id;
+              void sendBrowserNotification({
+                title: 'Sabahkı endirim kataloqu əlavə olundu!',
+                body: newVisibleCampaign.title?.trim()
+                  ? `${newVisibleCampaign.title.trim()} – sabahdan etibarən qüvvədə olacaq.`
+                  : 'Yeni gələcək kampaniya kataloqunu indi nəzərdən keçirin.',
+                tag: `upcoming-campaign-${newVisibleCampaign.id}`,
+                url: '/',
+              });
+            }
+          }
+
+          hasInitialCloudBannersSnapshotRef.current = true;
           upcomingCampaignsRef.current = normalizedUpcoming;
           setUpcomingCampaigns(normalizedUpcoming);
           try {
             localStorage.setItem(UPCOMING_CAMPAIGNS_STORAGE_KEY, JSON.stringify(normalizedUpcoming));
           } catch (e) {}
+        } else {
+          hasInitialCloudBannersSnapshotRef.current = true;
         }
       });
       return () => { unsubMarkets(); unsubBanners(); clearTimeout(safetyTimer); };
@@ -2666,6 +2874,152 @@ const App: React.FC = () => {
     [filteredMarketData]
   );
 
+  const handleChangeProductViewMode = useCallback((nextMode: 'grid' | 'two') => {
+    if (nextMode === productViewMode) return;
+
+    if (window.scrollY > 4) {
+      const headerBottom = activeMarketId
+        ? (stickyHeaderRef.current?.getBoundingClientRect().bottom ?? stickyHeaderHeight)
+        : (searchTopBarRef.current?.getBoundingClientRect().bottom ?? stickyHeaderHeight);
+      const probeLine = headerBottom + 12;
+      const attr: 'data-ordered-idx' | 'data-search-card-key' = activeMarketId
+        ? 'data-ordered-idx'
+        : 'data-search-card-key';
+
+      const candidates = Array.from(document.querySelectorAll<HTMLElement>(`[${attr}]`));
+      let bestEl: HTMLElement | null = null;
+      let bestScore = Infinity;
+
+      for (const el of candidates) {
+        const rect = el.getBoundingClientRect();
+        if (rect.height <= 0 || rect.bottom < headerBottom - 20) continue;
+        const dist = rect.top >= headerBottom - 16
+          ? Math.abs(rect.top - probeLine)
+          : Math.abs(rect.bottom - probeLine) + 200;
+        if (dist < bestScore) {
+          bestScore = dist;
+          bestEl = el;
+        }
+      }
+
+      const value = bestEl?.getAttribute(attr);
+      if (bestEl && value !== null) {
+        pendingViewModeAnchorRef.current = {
+          attr,
+          value,
+          beforeTop: bestEl.getBoundingClientRect().top,
+        };
+
+        // Ensure enough products exist below the anchored card when compacting 2-col -> 3-col
+        if (nextMode === 'grid') {
+          if (attr === 'data-ordered-idx') {
+            const anchorIdx = Number(value);
+            if (!Number.isNaN(anchorIdx)) {
+              const minNeeded = anchorIdx + 30;
+              setVisibleDetailCount(prev => (prev < minNeeded ? minNeeded : prev));
+            }
+          } else {
+            const bestDomIdx = candidates.indexOf(bestEl);
+            if (bestDomIdx >= 0 && bestDomIdx + 24 > effectiveSearchRevealLimit && effectiveSearchRevealLimit < totalSearchResultsCount) {
+              setSearchRevealState({
+                key: searchRevealKey,
+                limit: Math.min(totalSearchResultsCount, bestDomIdx + 24),
+              });
+            }
+          }
+        }
+      } else {
+        pendingViewModeAnchorRef.current = null;
+      }
+    } else {
+      pendingViewModeAnchorRef.current = null;
+    }
+
+    setProductViewMode(nextMode);
+  }, [
+    productViewMode,
+    activeMarketId,
+    stickyHeaderHeight,
+    effectiveSearchRevealLimit,
+    totalSearchResultsCount,
+    searchRevealKey,
+  ]);
+
+  useLayoutEffect(() => {
+    if (viewModeAlignCleanupRef.current) {
+      viewModeAlignCleanupRef.current();
+      viewModeAlignCleanupRef.current = null;
+    }
+
+    const anchor = pendingViewModeAnchorRef.current;
+    if (!anchor) return;
+    pendingViewModeAnchorRef.current = null;
+
+    const findTargetEl = () => {
+      const allEls = Array.from(document.querySelectorAll<HTMLElement>(`[${anchor.attr}]`));
+      return allEls.find(el => el.getAttribute(anchor.attr) === anchor.value) || null;
+    };
+
+    const alignToAnchor = () => {
+      const el = findTargetEl();
+      if (!el) return;
+      const afterTop = el.getBoundingClientRect().top;
+      const delta = afterTop - anchor.beforeTop;
+      if (Math.abs(delta) > 1) {
+        window.scrollTo({ top: Math.max(0, window.scrollY + delta), behavior: 'auto' });
+      }
+      scrollVelocityRef.current = { y: window.scrollY, t: performance.now(), vy: 0 };
+    };
+
+    const prevDocOverflowAnchor = document.documentElement.style.overflowAnchor;
+    document.documentElement.style.overflowAnchor = 'none';
+
+    jumpSettledAtRef.current = Date.now() + 550;
+    upwardCooldownUntilRef.current = Date.now() + 550;
+
+    alignToAnchor();
+
+    let cancelled = false;
+    let userScrolled = false;
+    let raf1 = 0;
+    let raf2 = 0;
+
+    const markUserScrolled = () => {
+      userScrolled = true;
+    };
+
+    window.addEventListener('wheel', markUserScrolled, { passive: true, once: true });
+    window.addEventListener('touchmove', markUserScrolled, { passive: true, once: true });
+
+    const cleanup = () => {
+      if (cancelled) return;
+      cancelled = true;
+      if (raf1) cancelAnimationFrame(raf1);
+      if (raf2) cancelAnimationFrame(raf2);
+      window.removeEventListener('wheel', markUserScrolled);
+      window.removeEventListener('touchmove', markUserScrolled);
+      document.documentElement.style.overflowAnchor = prevDocOverflowAnchor;
+    };
+
+    viewModeAlignCleanupRef.current = cleanup;
+
+    raf1 = requestAnimationFrame(() => {
+      if (cancelled || userScrolled) {
+        cleanup();
+        return;
+      }
+      alignToAnchor();
+      raf2 = requestAnimationFrame(() => {
+        if (!cancelled && !userScrolled) {
+          alignToAnchor();
+        }
+        cleanup();
+      });
+    });
+
+    return cleanup;
+  }, [productViewMode]);
+
   const [activeSearchMarketId, setActiveSearchMarketId] = useState<string | null>(null);
   const searchChipsRowRef = useRef<HTMLDivElement | null>(null);
   const searchListScrollRef = useRef<HTMLDivElement | null>(null);
@@ -3054,7 +3408,9 @@ const App: React.FC = () => {
     isDatabaseModalOpen ||
     isFeaturedAdModalOpen ||
     isMarketOrderModalOpen ||
-    isPriceGameOpen
+    isPriceGameOpen ||
+    isNotifModalOpen ||
+    isAdminPushModalOpen
   );
 
   // Check if search or any subpage view is active
@@ -3087,6 +3443,8 @@ const App: React.FC = () => {
     setIsFeaturedAdModalOpen(false);
     setIsMarketOrderModalOpen(false);
     setIsPriceGameOpen(false);
+    setIsNotifModalOpen(false);
+    setIsAdminPushModalOpen(false);
   }, []);
 
   const hasOpenModalRef = useRef(hasOpenModal);
@@ -3598,6 +3956,9 @@ const App: React.FC = () => {
         <div ref={stickyHeaderRef} className="sticky top-0 z-50 bg-white shadow-xs">
           <Header 
             onGameClick={() => setIsPriceGameOpen(true)} 
+            onNotificationClick={() => setIsNotifModalOpen(true)}
+            notificationStatus={notifPermission}
+            notificationsEnabled={notifPrefs.enabled}
             isAdmin={isAdmin} 
             onLogoClick={handleResetApp}
           />
@@ -3866,7 +4227,7 @@ const App: React.FC = () => {
                     <div className="flex items-center bg-gray-100 p-0.5 rounded-lg border border-gray-200/80 shrink-0" role="group" aria-label="Görünüş rejimi">
                       <button
                         type="button"
-                        onClick={() => setProductViewMode('grid')}
+                        onClick={() => handleChangeProductViewMode('grid')}
                         className={`p-1 sm:p-1.5 rounded-md transition-all cursor-pointer ${
                           productViewMode === 'grid'
                             ? 'bg-white text-emerald-600 shadow-2xs'
@@ -3878,7 +4239,7 @@ const App: React.FC = () => {
                       </button>
                       <button
                         type="button"
-                        onClick={() => setProductViewMode('two')}
+                        onClick={() => handleChangeProductViewMode('two')}
                         className={`p-1 sm:p-1.5 rounded-md transition-all cursor-pointer ${
                           productViewMode === 'two'
                             ? 'bg-white text-emerald-600 shadow-2xs'
@@ -3979,6 +4340,15 @@ const App: React.FC = () => {
             >
               <Database className="w-3 h-3" />
               Supabase Ayarları
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsAdminPushModalOpen(true)}
+              className="flex items-center gap-1.5 text-xs font-bold text-purple-700 bg-purple-50 px-3 py-1.5 rounded-lg hover:bg-purple-100 transition-colors border border-purple-200 shadow-sm cursor-pointer"
+              title="Bildirişə icazə verən bütün cihazlara Web Push göndər"
+            >
+              <BellRing className="w-3.5 h-3.5" />
+              Bildiriş Göndər
             </button>
           </div>
         )}
@@ -4170,7 +4540,7 @@ const App: React.FC = () => {
                                   <div className="flex items-center bg-white/80 p-0.5 rounded-lg border border-gray-200/90 shrink-0" role="group" aria-label="Görünüş rejimi">
                                     <button
                                       type="button"
-                                      onClick={() => setProductViewMode('grid')}
+                                      onClick={() => handleChangeProductViewMode('grid')}
                                       className={`p-1 sm:p-1.5 rounded-md transition-colors cursor-pointer ${productViewMode === 'grid' ? 'bg-emerald-50 text-emerald-600 shadow-2xs' : 'text-gray-500 hover:text-gray-700'}`}
                                       title="3-lü cərgə"
                                     >
@@ -4178,7 +4548,7 @@ const App: React.FC = () => {
                                     </button>
                                     <button
                                       type="button"
-                                      onClick={() => setProductViewMode('two')}
+                                      onClick={() => handleChangeProductViewMode('two')}
                                       className={`p-1 sm:p-1.5 rounded-md transition-colors cursor-pointer ${productViewMode === 'two' ? 'bg-emerald-50 text-emerald-600 shadow-2xs' : 'text-gray-500 hover:text-gray-700'}`}
                                       title="2-li cərgə"
                                     >
@@ -4256,46 +4626,46 @@ const App: React.FC = () => {
                                     </div>
                                   )
                                 ) : (
-                                  <div
-                                    ref={searchListScrollRef}
-                                    data-search-list-scroll="true"
-                                    onTouchStart={(e) => {
-                                      const t = e.touches[0];
-                                      if (!t) return;
-                                      searchSwipeStartRef.current = { x: t.clientX, y: t.clientY, time: Date.now() };
-                                    }}
-                                    onTouchEnd={(e) => {
-                                      const start = searchSwipeStartRef.current;
-                                      searchSwipeStartRef.current = null;
-                                      if (!start || filteredMarketData.length <= 1) return;
-                                      const t = e.changedTouches[0];
-                                      if (!t) return;
-                                      const dx = t.clientX - start.x;
-                                      const dy = t.clientY - start.y;
-                                      const dt = Date.now() - start.time;
-                                      if (Math.abs(dx) >= 60 && Math.abs(dx) > Math.abs(dy) * 1.8 && dt < 550) {
-                                        if (dx < 0 && effectiveActiveIdx < filteredMarketData.length - 1) {
-                                          scrollToSearchMarketIndex(effectiveActiveIdx + 1);
-                                        } else if (dx > 0 && effectiveActiveIdx > 0) {
-                                          scrollToSearchMarketIndex(effectiveActiveIdx - 1);
+                                    <div
+                                      ref={searchListScrollRef}
+                                      data-search-list-scroll="true"
+                                      onTouchStart={(e) => {
+                                        const t = e.touches[0];
+                                        if (!t) return;
+                                        searchSwipeStartRef.current = { x: t.clientX, y: t.clientY, time: Date.now() };
+                                      }}
+                                      onTouchEnd={(e) => {
+                                        const start = searchSwipeStartRef.current;
+                                        searchSwipeStartRef.current = null;
+                                        if (!start || filteredMarketData.length <= 1) return;
+                                        const t = e.changedTouches[0];
+                                        if (!t) return;
+                                        const dx = t.clientX - start.x;
+                                        const dy = t.clientY - start.y;
+                                        const dt = Date.now() - start.time;
+                                        if (Math.abs(dx) >= 60 && Math.abs(dx) > Math.abs(dy) * 1.8 && dt < 550) {
+                                          if (dx < 0 && effectiveActiveIdx < filteredMarketData.length - 1) {
+                                            scrollToSearchMarketIndex(effectiveActiveIdx + 1);
+                                          } else if (dx > 0 && effectiveActiveIdx > 0) {
+                                            scrollToSearchMarketIndex(effectiveActiveIdx - 1);
+                                          }
                                         }
-                                      }
-                                    }}
-                                    onWheel={(e) => {
-                                      if (filteredMarketData.length <= 1) return;
-                                      const now = Date.now();
-                                      if (now < searchWheelCooldownRef.current) return;
-                                      if (Math.abs(e.deltaX) > 28 && Math.abs(e.deltaX) > Math.abs(e.deltaY) * 1.6) {
-                                        searchWheelCooldownRef.current = now + 380;
-                                        if (e.deltaX > 0 && effectiveActiveIdx < filteredMarketData.length - 1) {
-                                          scrollToSearchMarketIndex(effectiveActiveIdx + 1);
-                                        } else if (e.deltaX < 0 && effectiveActiveIdx > 0) {
-                                          scrollToSearchMarketIndex(effectiveActiveIdx - 1);
+                                      }}
+                                      onWheel={(e) => {
+                                        if (filteredMarketData.length <= 1) return;
+                                        const now = Date.now();
+                                        if (now < searchWheelCooldownRef.current) return;
+                                        if (Math.abs(e.deltaX) > 28 && Math.abs(e.deltaX) > Math.abs(e.deltaY) * 1.6) {
+                                          searchWheelCooldownRef.current = now + 380;
+                                          if (e.deltaX > 0 && effectiveActiveIdx < filteredMarketData.length - 1) {
+                                            scrollToSearchMarketIndex(effectiveActiveIdx + 1);
+                                          } else if (e.deltaX < 0 && effectiveActiveIdx > 0) {
+                                            scrollToSearchMarketIndex(effectiveActiveIdx - 1);
+                                          }
                                         }
-                                      }
-                                    }}
-                                    className="relative"
-                                  >
+                                      }}
+                                      className="relative [overflow-anchor:none]"
+                                    >
                                     {(() => {
                                       let remainingBudget = effectiveSearchRevealLimit;
                                       return filteredMarketData.map((market, idx) => {
@@ -4303,7 +4673,6 @@ const App: React.FC = () => {
                                         const marketLimit = Math.min(market.filteredProducts.length, remainingBudget);
                                         remainingBudget -= marketLimit;
                                         const marketEndDate = market.catalogs?.[0]?.endDate;
-                                        const isFirstMarket = idx === 0;
                                         return (
                                           <SearchMarketResultCard
                                             key={`search-unified-${market.id}`}
@@ -4313,7 +4682,7 @@ const App: React.FC = () => {
                                             isAdmin={isAdmin}
                                             isFavorite={isFavorite}
                                             onToggleFavorite={toggleFavorite}
-                                            headerMode={isFirstMarket ? 'hidden' : 'compact-name'}
+                                            headerMode="compact-name"
                                             maxProductsToShow={marketLimit}
                                             onProductClick={(product) => {
                                               if ((searchQuery || debouncedSearchQuery).trim().length >= 2) {
@@ -5535,6 +5904,69 @@ const App: React.FC = () => {
           items={groupedOpportunities}
           initialIndex={opportunityInstagramIndex ?? 0}
         />
+
+        {isHomeView && notifPermission === 'default' && showNotifSoftPrompt && !hasOpenModal && (
+          <div className="fixed bottom-[74px] sm:bottom-[86px] left-0 right-0 z-[35] px-2.5 sm:px-6 pointer-events-none">
+            <div className="max-w-md mx-auto pointer-events-auto bg-white/95 backdrop-blur-md border border-emerald-200 rounded-2xl shadow-[0_8px_28px_rgba(0,0,0,0.12)] px-3.5 py-2.5 flex items-center justify-between gap-2.5 animate-[fadeIn_0.2s_ease-out]">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-600 flex items-center justify-center shrink-0">
+                  <BellRing className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-extrabold text-gray-900 truncate">Yeni endirim bildirişləri</p>
+                  <p className="text-[11px] text-gray-500 font-medium truncate">Fürsətlərdən dərhal xəbərdar olun</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void handleRequestNotificationPermission();
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white text-xs font-extrabold shadow-2xs transition-all cursor-pointer whitespace-nowrap"
+                >
+                  İcazə ver
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    dismissNotificationPrompt();
+                    setShowNotifSoftPrompt(false);
+                  }}
+                  className="p-1.5 rounded-xl text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition-colors cursor-pointer"
+                  aria-label="Bağla"
+                  title="Sonra"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        <NotificationPermissionModal
+          isOpen={isNotifModalOpen}
+          onClose={() => setIsNotifModalOpen(false)}
+          permission={notifPermission}
+          prefs={notifPrefs}
+          isWebPushActive={isWebPushActive}
+          onRequestPermission={handleRequestNotificationPermission}
+          onUpdatePrefs={handleUpdateNotifPrefs}
+          onSendTestNotification={handleSendTestNotification}
+        />
+
+        {isAdmin && (
+          <AdminPushModal
+            isOpen={isAdminPushModalOpen}
+            onClose={() => setIsAdminPushModalOpen(false)}
+            isCloudConnected={isCloudConnected}
+            marketOptions={sortedMarkets.map((m) => ({
+              id: m.id,
+              name: m.name,
+              path: `/${getMarketSlug(m)}`,
+            }))}
+          />
+        )}
 
     </>
   );

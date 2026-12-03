@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { ArrowLeft, X, Gift, SkipForward, Check, Minus, Plus, Store, Package, Sparkles, Target, AlertCircle, Loader2 } from 'lucide-react';
+import { ArrowLeft, X, Gift, SkipForward, Check, Minus, Plus, Store, Package, Sparkles, Target, AlertCircle, ShoppingCart } from 'lucide-react';
 import { MarketData, DiscountProduct } from '../types';
 import {
   extractQuantityAndCleanName,
@@ -367,13 +367,14 @@ const PriceGuessGameModal: React.FC<PriceGuessGameModalProps> = ({
               </div>
             )}
 
-            {/* Image Loading Skeleton / Spinner */}
+            {/* Image Loading Spinning Cart */}
             {!imageFailed && activeImageUrl && isImageLoading && (
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-gray-50/90 z-10 pointer-events-none animate-[fadeIn_0.12s_ease-out]">
-                <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-3xl bg-white border border-gray-200/80 shadow-xs flex flex-col items-center justify-center gap-2 animate-pulse">
-                  <Loader2 className="w-8 h-8 sm:w-9 sm:h-9 text-emerald-600 animate-spin" strokeWidth={2.2} />
+                <div className="relative flex items-center justify-center">
+                  <div className="absolute inset-0 bg-green-100 rounded-full blur-xl opacity-60 animate-pulse" />
+                  <ShoppingCart className="relative w-12 h-12 sm:w-14 sm:h-14 text-green-600 animate-spin" strokeWidth={1.6} />
                 </div>
-                <span className="text-xs sm:text-sm font-bold text-gray-500">
+                <span className="text-xs sm:text-sm font-bold text-gray-500 animate-pulse">
                   Məhsul şəkli yüklənir...
                 </span>
               </div>

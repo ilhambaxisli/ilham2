@@ -1,9 +1,9 @@
 
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import { ProductCategory, DiscountProduct } from '../types';
 import { 
   Apple, Beef, Milk, Wheat, Coffee, Cookie, SprayCan, Sparkles, Home, Baby, Package, 
-  ChevronRight, TrendingDown, Download, Loader2, Check 
+  ChevronRight, TrendingDown, Download, Loader2, Check, ShoppingCart 
 } from 'lucide-react';
 
 interface ProductVariant {
@@ -54,6 +54,8 @@ const GroupedProductCard: React.FC<GroupedProductCardProps> = ({
 }) => {
   const [imageError, setImageError] = useState(false);
   const [useFallbackBing, setUseFallbackBing] = useState(false);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const [isImageLoading, setIsImageLoading] = useState(true);
   const [isExporting, setIsExporting] = useState(false);
   const [exportDone, setExportDone] = useState(false);
 
@@ -65,6 +67,37 @@ const GroupedProductCard: React.FC<GroupedProductCardProps> = ({
   const autoBingUrl = `https://tse2.mm.bing.net/th?q=${encodeURIComponent(productName + ' product')}&w=300&h=300&c=7&rs=1&p=0`;
   const trimmedExplicit = imageUrl?.trim();
   const finalImageUrl = (trimmedExplicit && !useFallbackBing) ? trimmedExplicit : autoBingUrl;
+
+  useEffect(() => {
+    setImageError(false);
+    setUseFallbackBing(false);
+  }, [trimmedExplicit, productName]);
+
+  useLayoutEffect(() => {
+    if (imageError) {
+      setIsImageLoading(false);
+      return;
+    }
+    const el = imgRef.current;
+    if (el && el.complete && el.naturalWidth > 0) {
+      setIsImageLoading(false);
+    } else {
+      setIsImageLoading(true);
+    }
+  }, [finalImageUrl, imageError]);
+
+  const handleImageLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
+    const img = e.currentTarget;
+    if (typeof img.decode === 'function') {
+      img.decode().catch(() => {}).finally(() => {
+        if (imgRef.current === img) {
+          setIsImageLoading(false);
+        }
+      });
+    } else {
+      setIsImageLoading(false);
+    }
+  };
 
   // Calculate potential saving
   const maxPrice = Math.max(...variants.map(v => v.price));
@@ -110,19 +143,35 @@ const GroupedProductCard: React.FC<GroupedProductCardProps> = ({
 
       {/* Image Section */}
       <div className="aspect-square w-full relative overflow-hidden bg-gray-50 border-b border-gray-100">
+        {!imageError && isImageLoading && (
+          <div className="absolute inset-0 z-[4] flex items-center justify-center bg-gray-50/95 pointer-events-none">
+            <div className="relative flex items-center justify-center">
+              <div className="absolute inset-0 bg-green-100 rounded-full blur-md opacity-70 animate-pulse" />
+              <ShoppingCart className="relative w-8 h-8 sm:w-9 sm:h-9 text-green-600 animate-spin" strokeWidth={1.7} />
+            </div>
+          </div>
+        )}
         {!imageError ? (
           <img 
+            ref={imgRef}
+            key={finalImageUrl}
             src={finalImageUrl} 
             alt={productName}
-            className="w-full h-full object-contain mix-blend-multiply pt-7 px-3 pb-2.5 sm:pt-8 sm:px-4 sm:pb-3 group-hover:scale-105 transition-transform duration-500"
+            className={`w-full h-full object-contain mix-blend-multiply pt-7 px-3 pb-2.5 sm:pt-8 sm:px-4 sm:pb-3 group-hover:scale-105 transition-[transform,opacity] duration-300 ${
+              isImageLoading ? 'opacity-0' : 'opacity-100'
+            }`}
+            onLoad={handleImageLoad}
             onError={() => {
               if (trimmedExplicit && !useFallbackBing) {
                 setUseFallbackBing(true);
+                setIsImageLoading(true);
               } else {
+                setIsImageLoading(false);
                 setImageError(true);
               }
             }}
             loading="lazy"
+            decoding="async"
           />
         ) : (
           <div className="w-full h-full flex items-center justify-center bg-gray-50 flex-col gap-1 text-gray-300">

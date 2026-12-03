@@ -1,0 +1,319 @@
+import {
+  fetchVapidPublicKey,
+  isSupabaseInitialized,
+  removePushSubscription,
+  savePushSubscription,
+} from '../services/supabase';
+
+export type NotificationPermissionStatus = 'granted' | 'denied' | 'default' | 'unsupported';
+
+export interface NotificationPreferences {
+  enabled: boolean;
+  newDiscounts: boolean;
+  favoriteAlerts: boolean;
+}
+
+export interface WebPushSyncResult {
+  supported: boolean;
+  subscribed: boolean;
+  error?: string;
+}
+
+const PREFS_STORAGE_KEY = 'endirim_notification_prefs_v1';
+const PROMPT_DISMISSED_KEY = 'endirim_notification_prompt_dismissed_v1';
+
+const DEFAULT_PREFS: NotificationPreferences = {
+  enabled: true,
+  newDiscounts: true,
+  favoriteAlerts: true,
+};
+
+let swRegistrationPromise: Promise<ServiceWorkerRegistration | null> | null = null;
+
+export const isNotificationSupported = (): boolean => {
+  return typeof window !== 'undefined' && 'Notification' in window;
+};
+
+export const isWebPushSupported = (): boolean => {
+  return (
+    typeof window !== 'undefined' &&
+    'Notification' in window &&
+    'serviceWorker' in navigator &&
+    'PushManager' in window
+  );
+};
+
+export const isEmbeddedPreviewFrame = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+};
+
+export const getNotificationPermissionStatus = (): NotificationPermissionStatus => {
+  if (!isNotificationSupported()) return 'unsupported';
+  const perm = window.Notification.permission;
+  if (perm === 'granted' || perm === 'denied' || perm === 'default') {
+    return perm;
+  }
+  return 'default';
+};
+
+export const loadNotificationPreferences = (): NotificationPreferences => {
+  try {
+    const raw = localStorage.getItem(PREFS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_PREFS };
+    const parsed = JSON.parse(raw);
+    return {
+      enabled: typeof parsed?.enabled === 'boolean' ? parsed.enabled : true,
+      newDiscounts: typeof parsed?.newDiscounts === 'boolean' ? parsed.newDiscounts : true,
+      favoriteAlerts: typeof parsed?.favoriteAlerts === 'boolean' ? parsed.favoriteAlerts : true,
+    };
+  } catch {
+    return { ...DEFAULT_PREFS };
+  }
+};
+
+export const saveNotificationPreferences = (prefs: NotificationPreferences): void => {
+  try {
+    localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
+  } catch {
+    // Ignore storage errors
+  }
+};
+
+export const isNotificationPromptDismissed = (): boolean => {
+  try {
+    const raw = localStorage.getItem(PROMPT_DISMISSED_KEY);
+    if (!raw) return false;
+    const ts = Number(raw);
+    if (!Number.isFinite(ts) || ts <= 0) return false;
+    return Date.now() - ts < 14 * 24 * 60 * 60 * 1000;
+  } catch {
+    return false;
+  }
+};
+
+export const dismissNotificationPrompt = (): void => {
+  try {
+    localStorage.setItem(PROMPT_DISMISSED_KEY, String(Date.now()));
+  } catch {
+    // Ignore storage errors
+  }
+};
+
+export const registerNotificationServiceWorker = async (): Promise<ServiceWorkerRegistration | null> => {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+    return null;
+  }
+  if (!swRegistrationPromise) {
+    swRegistrationPromise = navigator.serviceWorker
+      .register('/sw.js', { scope: '/' })
+      .then(async (reg) => {
+        try {
+          await navigator.serviceWorker.ready;
+        } catch {
+          // Ignore ready race
+        }
+        return reg;
+      })
+      .catch(() => null);
+  }
+  return swRegistrationPromise;
+};
+
+const urlBase64ToUint8Array = (base64String: string): Uint8Array => {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; i += 1) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+};
+
+const extractSubscriptionKeys = (sub: PushSubscription): { p256dh: string; auth: string } | null => {
+  const json = sub.toJSON();
+  const p256dh = json?.keys?.p256dh;
+  const auth = json?.keys?.auth;
+  if (!p256dh || !auth) return null;
+  return { p256dh, auth };
+};
+
+export const getWebPushSubscriptionStatus = async (): Promise<boolean> => {
+  if (!isWebPushSupported() || getNotificationPermissionStatus() !== 'granted') {
+    return false;
+  }
+  try {
+    const reg = await navigator.serviceWorker.getRegistration('/');
+    if (!reg) return false;
+    const sub = await reg.pushManager.getSubscription();
+    return Boolean(sub);
+  } catch {
+    return false;
+  }
+};
+
+export const syncDeviceWebPushSubscription = async (): Promise<WebPushSyncResult> => {
+  if (!isWebPushSupported()) {
+    return { supported: false, subscribed: false, error: 'PushManager dəstəklənmir' };
+  }
+  if (getNotificationPermissionStatus() !== 'granted') {
+    return { supported: true, subscribed: false, error: 'İcazə verilməyib' };
+  }
+  if (!isSupabaseInitialized()) {
+    return { supported: true, subscribed: false, error: 'Supabase hazır deyil' };
+  }
+
+  try {
+    const reg = await registerNotificationServiceWorker();
+    if (!reg) {
+      return { supported: true, subscribed: false, error: 'Service Worker qeydiyyatı uğursuz oldu' };
+    }
+
+    const { configured, publicKey } = await fetchVapidPublicKey();
+    if (!configured || !publicKey) {
+      return { supported: true, subscribed: false, error: 'VAPID açarı tapılmadı' };
+    }
+
+    const expectedAppKey = urlBase64ToUint8Array(publicKey);
+    let sub = await reg.pushManager.getSubscription();
+
+    // If subscription exists with an outdated VAPID key, rotate cleanly
+    if (sub && sub.options?.applicationServerKey) {
+      const currentKeyBytes = new Uint8Array(sub.options.applicationServerKey);
+      const isSameKey =
+        currentKeyBytes.length === expectedAppKey.length &&
+        currentKeyBytes.every((b, idx) => b === expectedAppKey[idx]);
+      if (!isSameKey) {
+        await removePushSubscription(sub.endpoint);
+        await sub.unsubscribe().catch(() => false);
+        sub = null;
+      }
+    }
+
+    if (!sub) {
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: expectedAppKey.buffer as ArrayBuffer,
+      });
+    }
+
+    const keys = extractSubscriptionKeys(sub);
+    if (!keys) {
+      return { supported: true, subscribed: false, error: 'Push açarları oxunmadı' };
+    }
+
+    const saved = await savePushSubscription({
+      endpoint: sub.endpoint,
+      p256dh: keys.p256dh,
+      auth: keys.auth,
+      userAgent: typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 220) : undefined,
+    });
+
+    return {
+      supported: true,
+      subscribed: saved,
+      error: saved ? undefined : 'Abonelik bazaya yazılmadı',
+    };
+  } catch (err) {
+    return {
+      supported: true,
+      subscribed: false,
+      error: err instanceof Error ? err.message : 'Push abunəliyi uğursuz oldu',
+    };
+  }
+};
+
+export const unsubscribeDeviceFromWebPush = async (): Promise<boolean> => {
+  if (!isWebPushSupported()) return false;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration('/');
+    if (!reg) return false;
+    const sub = await reg.pushManager.getSubscription();
+    if (!sub) return true;
+    await removePushSubscription(sub.endpoint);
+    return await sub.unsubscribe().catch(() => false);
+  } catch {
+    return false;
+  }
+};
+
+export const requestAppNotificationPermission = async (): Promise<NotificationPermissionStatus> => {
+  if (!isNotificationSupported()) return 'unsupported';
+
+  let result: NotificationPermission = window.Notification.permission;
+  if (result === 'default') {
+    try {
+      result = await window.Notification.requestPermission();
+    } catch {
+      result = getNotificationPermissionStatus() === 'granted' ? 'granted' : 'denied';
+    }
+  }
+
+  if (result === 'granted') {
+    const current = loadNotificationPreferences();
+    if (!current.enabled) {
+      saveNotificationPreferences({ ...current, enabled: true });
+    }
+    void syncDeviceWebPushSubscription();
+  }
+
+  if (result === 'granted' || result === 'denied' || result === 'default') {
+    return result;
+  }
+  return 'default';
+};
+
+export interface BrowserNotificationPayload {
+  title: string;
+  body: string;
+  tag?: string;
+  url?: string;
+  icon?: string;
+}
+
+export const sendBrowserNotification = async ({
+  title,
+  body,
+  tag,
+  url = '/',
+  icon = '/favicon-192x192.png',
+}: BrowserNotificationPayload): Promise<boolean> => {
+  if (getNotificationPermissionStatus() !== 'granted') return false;
+
+  const options: NotificationOptions = {
+    body,
+    icon,
+    badge: '/favicon-96x96.png',
+    tag,
+    data: { url },
+  };
+
+  try {
+    if ('serviceWorker' in navigator) {
+      const existingReg = await navigator.serviceWorker.getRegistration('/');
+      const reg = existingReg || (await registerNotificationServiceWorker());
+      if (reg && typeof reg.showNotification === 'function') {
+        await reg.showNotification(title, options);
+        return true;
+      }
+    }
+  } catch {
+    // Fall back to direct Notification constructor on desktop if SW fails
+  }
+
+  try {
+    const notif = new window.Notification(title, options);
+    notif.onclick = () => {
+      window.focus();
+      notif.close();
+    };
+    return true;
+  } catch {
+    return false;
+  }
+};

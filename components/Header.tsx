@@ -1,17 +1,28 @@
 import React from 'react';
-import { ShoppingCart, Gift } from 'lucide-react';
+import { Bell, BellOff, BellRing, Gift, ShoppingCart } from 'lucide-react';
+import { NotificationPermissionStatus } from '../utils/notifications';
 
 interface HeaderProps {
   onGameClick?: () => void;
+  onNotificationClick?: () => void;
+  notificationStatus?: NotificationPermissionStatus;
+  notificationsEnabled?: boolean;
   isAdmin?: boolean;
   onLogoClick: () => void;
 }
 
 const Header: React.FC<HeaderProps> = ({ 
   onGameClick, 
+  onNotificationClick,
+  notificationStatus = 'default',
+  notificationsEnabled = true,
   isAdmin, 
   onLogoClick
 }) => {
+  const isNotifActive = notificationStatus === 'granted' && notificationsEnabled;
+  const isNotifDenied = notificationStatus === 'denied';
+  const showNotifDot = notificationStatus === 'default';
+
   return (
     <header className="bg-white border-b border-gray-100">
       <div className="max-w-6xl mx-auto px-3 sm:px-6 lg:px-8">
@@ -28,12 +39,44 @@ const Header: React.FC<HeaderProps> = ({
             </span>
           </div>
           
-          {/* Gift / Game Button */}
-          <div className="flex items-center gap-2">
+          {/* Right Actions: Notification Bell + Gift / Game Button */}
+          <div className="flex items-center gap-1.5 sm:gap-2">
             {isAdmin && (
               <span className="text-xs font-bold text-red-600 bg-red-50 px-2 py-1 rounded border border-red-100">
                 Admin Rejimi
               </span>
+            )}
+            {onNotificationClick && notificationStatus !== 'unsupported' && (
+              <button
+                type="button"
+                onClick={onNotificationClick}
+                className={`relative p-1.5 sm:p-2 rounded-full border transition-all active:scale-95 cursor-pointer ${
+                  isNotifActive
+                    ? 'text-emerald-600 bg-emerald-50 hover:bg-emerald-100 border-emerald-200/90'
+                    : isNotifDenied
+                      ? 'text-gray-400 bg-gray-50 hover:bg-gray-100 border-gray-200/80'
+                      : 'text-gray-600 bg-gray-50 hover:bg-emerald-50 hover:text-emerald-700 border-gray-200/80'
+                }`}
+                title={
+                  isNotifActive
+                    ? 'Bildirişlər aktivdir'
+                    : isNotifDenied
+                      ? 'Bildiriş icazəsi bloklanıb'
+                      : 'Endirim bildirişlərinə icazə ver'
+                }
+                aria-label="Bildiriş ayarları"
+              >
+                {isNotifActive ? (
+                  <BellRing className="h-5 w-5" />
+                ) : isNotifDenied || (notificationStatus === 'granted' && !notificationsEnabled) ? (
+                  <BellOff className="h-5 w-5" />
+                ) : (
+                  <Bell className="h-5 w-5" />
+                )}
+                {showNotifDot && (
+                  <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-emerald-500 ring-2 ring-white" />
+                )}
+              </button>
             )}
             <button 
               type="button"
@@ -53,3 +96,4 @@ const Header: React.FC<HeaderProps> = ({
 };
 
 export default Header;
+

@@ -63,6 +63,7 @@ const SearchMarketResultCard: React.FC<SearchMarketResultCardProps> = ({
     return (
       <div
         key={`${market.id}-${product.productName}-${keyIdx}`}
+        data-search-card-key={`${market.id}::${keyIdx}`}
         className="animate-[fadeIn_0.26s_ease-out]"
       >
         <ProductCard
@@ -97,7 +98,7 @@ const SearchMarketResultCard: React.FC<SearchMarketResultCardProps> = ({
         isHiddenHeader
           ? 'bg-white pt-1 pb-6 sm:pt-1.5 sm:pb-8'
           : isCompactNameHeader
-            ? 'bg-white mt-2 sm:mt-3 pt-5 pb-6 sm:pt-6 sm:pb-8 border-t border-gray-200/80'
+            ? 'bg-white mt-2 sm:mt-3 first:mt-0 pt-5 pb-6 sm:pt-6 sm:pb-8 first:pt-2.5 sm:first:pt-3 border-t border-gray-200/80 first:border-t-0'
             : 'bg-white rounded-2xl px-2.5 py-3 sm:p-4 border border-gray-200/90 shadow-sm mb-5 sm:mb-6'
       }
     >
