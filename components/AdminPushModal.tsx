@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { BellRing, CheckCircle2, Eye, EyeOff, KeyRound, Loader2, Send, Sparkles, X, AlertCircle } from 'lucide-react';
+import { BellRing, CheckCircle2, Eye, EyeOff, KeyRound, Loader2, Moon, Send, Sparkles, X, AlertCircle } from 'lucide-react';
 import { sendBroadcastPush, SendBroadcastPushResult } from '../services/supabase';
+import { getAzerbaijanTimeInfo } from '../utils/notifications';
 
 interface MarketLinkOption {
   id: string;
@@ -62,6 +63,7 @@ const AdminPushModal: React.FC<AdminPushModalProps> = ({
   const [isSending, setIsSending] = useState(false);
   const [result, setResult] = useState<SendBroadcastPushResult | null>(null);
   const [validationError, setValidationError] = useState('');
+  const [bakuTime, setBakuTime] = useState(() => getAzerbaijanTimeInfo());
 
   useEffect(() => {
     if (!isOpen) {
@@ -69,11 +71,18 @@ const AdminPushModal: React.FC<AdminPushModalProps> = ({
       setValidationError('');
       return;
     }
+    setBakuTime(getAzerbaijanTimeInfo());
+    const intervalId = window.setInterval(() => {
+      setBakuTime(getAzerbaijanTimeInfo());
+    }, 15000);
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !isSending) onClose();
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
   }, [isOpen, isSending, onClose]);
 
   if (!isOpen) return null;
@@ -82,6 +91,13 @@ const AdminPushModal: React.FC<AdminPushModalProps> = ({
     e.preventDefault();
     setValidationError('');
     setResult(null);
+
+    const currentBaku = getAzerbaijanTimeInfo();
+    setBakuTime(currentBaku);
+    if (currentBaku.isQuietHours) {
+      setValidationError(`Azərbaycan saatı ilə (${currentBaku.timeString}) 22:00 – 10:00 arası sakit saatlardır. Bu saatlarda bildiriş göndərilə bilməz.`);
+      return;
+    }
 
     if (!isCloudConnected) {
       setValidationError('Əvvəlcə Supabase bağlantısını aktiv edin.');
@@ -220,42 +236,62 @@ const AdminPushModal: React.FC<AdminPushModalProps> = ({
           </div>
 
           {/* Target Route */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-extrabold text-gray-700 mb-1">
-                Açılacaq Bölmə
-              </label>
-              <select
-                value={marketOptions.some((m) => m.path === targetUrl) || targetUrl === '/' ? targetUrl : '__custom__'}
-                onChange={(e) => {
-                  if (e.target.value !== '__custom__') {
-                    setTargetUrl(e.target.value);
-                  }
-                }}
-                className="w-full px-3 py-2.5 rounded-xl border border-gray-200 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 outline-none text-sm font-medium text-gray-800 bg-white"
-              >
-                <option value="/">Ana səhifə (/)</option>
-                {marketOptions.map((m) => (
-                  <option key={m.id} value={m.path}>
-                    {m.name} ({m.path})
-                  </option>
-                ))}
-                <option value="__custom__">Xüsusi link...</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-extrabold text-gray-700 mb-1">
-                Yönləndirmə Yolu (URL)
-              </label>
-              <input
-                type="text"
-                value={targetUrl}
-                onChange={(e) => setTargetUrl(e.target.value)}
-                placeholder="/"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 outline-none text-sm font-mono text-gray-700"
-              />
-            </div>
-          </div>
+          {(() => {
+            const staticUrls = ['/', '/?bolme=fursetler', '/secilenler'];
+            const allMarketUrls = marketOptions.flatMap((m) => [m.path, `${m.path}?bolme=sabah`]);
+            const isKnownOption = staticUrls.includes(targetUrl) || allMarketUrls.includes(targetUrl);
+            return (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-extrabold text-gray-700 mb-1">
+                    Açılacaq Bölmə
+                  </label>
+                  <select
+                    value={isKnownOption ? targetUrl : '__custom__'}
+                    onChange={(e) => {
+                      if (e.target.value !== '__custom__') {
+                        setTargetUrl(e.target.value);
+                      }
+                    }}
+                    className="w-full px-3 py-2.5 rounded-xl border border-gray-200 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 outline-none text-sm font-medium text-gray-800 bg-white"
+                  >
+                    <optgroup label="Ümumi Bölmələr">
+                      <option value="/">Ana səhifə (/)</option>
+                      <option value="/?bolme=fursetler">Günün Fürsətləri – Ucuzun da ucuzu</option>
+                      <option value="/secilenler">Seçilənlər (/secilenler)</option>
+                    </optgroup>
+                    <optgroup label="Marketlər (Kataloq)">
+                      {marketOptions.map((m) => (
+                        <option key={m.id} value={m.path}>
+                          {m.name} ({m.path})
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label="Sabahkı Endirimlər (Market daxili)">
+                      {marketOptions.map((m) => (
+                        <option key={`${m.id}-sabah`} value={`${m.path}?bolme=sabah`}>
+                          {m.name} – Sabahkı endirimlər
+                        </option>
+                      ))}
+                    </optgroup>
+                    <option value="__custom__">Xüsusi link...</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-extrabold text-gray-700 mb-1">
+                    Yönləndirmə Yolu (URL)
+                  </label>
+                  <input
+                    type="text"
+                    value={targetUrl}
+                    onChange={(e) => setTargetUrl(e.target.value)}
+                    placeholder="/"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 outline-none text-sm font-mono text-gray-700"
+                  />
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Push Admin Secret */}
           <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-200/80 space-y-2">
@@ -310,6 +346,15 @@ const AdminPushModal: React.FC<AdminPushModalProps> = ({
             </div>
           )}
 
+          {bakuTime.isQuietHours && (
+            <div className="flex items-start gap-2 p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-900">
+              <Moon className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+              <span>
+                Azərbaycan saatı ilə hazırda <strong>{bakuTime.timeString}</strong>. Gecə 22:00 – səhər 10:00 arası istifadəçiləri narahat etməmək üçün bildiriş göndərilməsi dayandırılıb.
+              </span>
+            </div>
+          )}
+
           {validationError && (
             <div className="flex items-start gap-2 p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-bold text-red-700">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -355,8 +400,8 @@ const AdminPushModal: React.FC<AdminPushModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={isSending}
-              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-extrabold text-sm shadow-sm transition-all cursor-pointer disabled:opacity-60"
+              disabled={isSending || bakuTime.isQuietHours}
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-extrabold text-sm shadow-sm transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
             >
               {isSending ? (
                 <>

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, BellOff, BellRing, Check, ExternalLink, Heart, Send, Sparkles, X } from 'lucide-react';
+import { Bell, BellOff, BellRing, Check, ExternalLink, Heart, Moon, Sparkles, X } from 'lucide-react';
 import {
   NotificationPermissionStatus,
   NotificationPreferences,
@@ -14,7 +14,6 @@ interface NotificationPermissionModalProps {
   isWebPushActive?: boolean;
   onRequestPermission: () => Promise<NotificationPermissionStatus>;
   onUpdatePrefs: (next: NotificationPreferences) => void;
-  onSendTestNotification: () => Promise<boolean>;
 }
 
 const NotificationPermissionModal: React.FC<NotificationPermissionModalProps> = ({
@@ -25,17 +24,12 @@ const NotificationPermissionModal: React.FC<NotificationPermissionModalProps> = 
   isWebPushActive = false,
   onRequestPermission,
   onUpdatePrefs,
-  onSendTestNotification,
 }) => {
   const [isRequesting, setIsRequesting] = useState(false);
-  const [testFeedback, setTestFeedback] = useState<'idle' | 'sent' | 'failed'>('idle');
   const inEmbeddedFrame = isEmbeddedPreviewFrame();
 
   useEffect(() => {
-    if (!isOpen) {
-      setTestFeedback('idle');
-      return;
-    }
+    if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
@@ -53,13 +47,6 @@ const NotificationPermissionModal: React.FC<NotificationPermissionModalProps> = 
     } finally {
       setIsRequesting(false);
     }
-  };
-
-  const handleTestClick = async () => {
-    setTestFeedback('idle');
-    const ok = await onSendTestNotification();
-    setTestFeedback(ok ? 'sent' : 'failed');
-    window.setTimeout(() => setTestFeedback('idle'), 3200);
   };
 
   const isGranted = permission === 'granted';
@@ -238,26 +225,16 @@ const NotificationPermissionModal: React.FC<NotificationPermissionModalProps> = 
                 </div>
               )}
 
-              <div className="pt-1 flex items-center justify-between gap-2 flex-wrap">
-                <button
-                  type="button"
-                  onClick={handleTestClick}
-                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-extrabold transition-colors cursor-pointer"
-                >
-                  <Send className="w-3.5 h-3.5" />
-                  <span>Test bildirişi göndər</span>
-                </button>
-                <div className="text-right">
-                  {testFeedback === 'sent' ? (
-                    <span className="text-xs font-bold text-emerald-700">Göndərildi</span>
-                  ) : testFeedback === 'failed' ? (
-                    <span className="text-xs font-bold text-amber-700">Sistem bildirişi açılmadı</span>
-                  ) : prefs.enabled && isWebPushActive ? (
-                    <span className="text-[11px] font-bold text-emerald-700">
-                      Arxa plan Push aktivdir
-                    </span>
-                  ) : null}
-                </div>
+              <div className="pt-1 flex items-center justify-between gap-2 flex-wrap text-[11px] font-semibold text-gray-500">
+                <span className="inline-flex items-center gap-1.5">
+                  <Moon className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <span>Gecə 22:00 – 10:00 arası bildiriş göndərilmir</span>
+                </span>
+                {prefs.enabled && isWebPushActive && (
+                  <span className="font-bold text-emerald-700">
+                    Arxa plan Push aktivdir
+                  </span>
+                )}
               </div>
             </div>
           )}

@@ -268,6 +268,53 @@ export const requestAppNotificationPermission = async (): Promise<NotificationPe
   return 'default';
 };
 
+export interface AzerbaijanTimeInfo {
+  hour: number;
+  minute: number;
+  timeString: string;
+  isQuietHours: boolean;
+}
+
+export const getAzerbaijanTimeInfo = (now: Date = new Date()): AzerbaijanTimeInfo => {
+  let hour = -1;
+  let minute = 0;
+
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Baku',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(now);
+    const hourVal = Number(parts.find((p) => p.type === 'hour')?.value);
+    const minuteVal = Number(parts.find((p) => p.type === 'minute')?.value);
+    if (Number.isFinite(hourVal) && hourVal >= 0 && hourVal <= 24) {
+      hour = hourVal === 24 ? 0 : hourVal;
+    }
+    if (Number.isFinite(minuteVal) && minuteVal >= 0 && minuteVal <= 59) {
+      minute = minuteVal;
+    }
+  } catch {
+    // Fallback to UTC+4
+  }
+
+  if (hour < 0) {
+    const utcPlus4 = new Date(now.getTime() + 4 * 60 * 60 * 1000);
+    hour = utcPlus4.getUTCHours();
+    minute = utcPlus4.getUTCMinutes();
+  }
+
+  const timeString = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+  return {
+    hour,
+    minute,
+    timeString,
+    isQuietHours: hour >= 22 || hour < 10,
+  };
+};
+
+export const isAzerbaijanQuietHours = (): boolean => getAzerbaijanTimeInfo().isQuietHours;
+
 export interface BrowserNotificationPayload {
   title: string;
   body: string;
@@ -284,11 +331,12 @@ export const sendBrowserNotification = async ({
   icon = '/favicon-192x192.png',
 }: BrowserNotificationPayload): Promise<boolean> => {
   if (getNotificationPermissionStatus() !== 'granted') return false;
+  if (isAzerbaijanQuietHours()) return false;
 
   const options: NotificationOptions = {
     body,
     icon,
-    badge: '/favicon-96x96.png',
+    badge: '/badge-96x96.png',
     tag,
     data: { url },
   };
@@ -310,6 +358,7 @@ export const sendBrowserNotification = async ({
     const notif = new window.Notification(title, options);
     notif.onclick = () => {
       window.focus();
+      window.dispatchEvent(new CustomEvent('endirim:notification-navigate', { detail: { url } }));
       notif.close();
     };
     return true;

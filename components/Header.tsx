@@ -1,5 +1,5 @@
 import React from 'react';
-import { Bell, BellOff, BellRing, Gift, ShoppingCart } from 'lucide-react';
+import { Bell, BellOff, BellRing, Download, Gift, ShoppingCart } from 'lucide-react';
 import { NotificationPermissionStatus } from '../utils/notifications';
 
 interface HeaderProps {
@@ -7,6 +7,8 @@ interface HeaderProps {
   onNotificationClick?: () => void;
   notificationStatus?: NotificationPermissionStatus;
   notificationsEnabled?: boolean;
+  showInstallButton?: boolean;
+  onInstallClick?: () => void;
   isAdmin?: boolean;
   onLogoClick: () => void;
 }
@@ -16,6 +18,8 @@ const Header: React.FC<HeaderProps> = ({
   onNotificationClick,
   notificationStatus = 'default',
   notificationsEnabled = true,
+  showInstallButton = false,
+  onInstallClick,
   isAdmin, 
   onLogoClick
 }) => {
@@ -39,12 +43,24 @@ const Header: React.FC<HeaderProps> = ({
             </span>
           </div>
           
-          {/* Right Actions: Notification Bell + Gift / Game Button */}
+          {/* Right Actions: Install App + Notification Bell + Gift / Game Button */}
           <div className="flex items-center gap-1.5 sm:gap-2">
             {isAdmin && (
               <span className="text-xs font-bold text-red-600 bg-red-50 px-2 py-1 rounded border border-red-100">
                 Admin Rejimi
               </span>
+            )}
+            {showInstallButton && onInstallClick && (
+              <button
+                type="button"
+                onClick={onInstallClick}
+                className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-full text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200/80 text-xs font-extrabold transition-all active:scale-95 cursor-pointer"
+                title="Tətbiqi ana ekrana yüklə"
+                aria-label="Tətbiqi yüklə"
+              >
+                <Download className="h-4 w-4 shrink-0" />
+                <span className={isAdmin ? 'hidden sm:inline' : 'inline'}>Yüklə</span>
+              </button>
             )}
             {onNotificationClick && notificationStatus !== 'unsupported' && (
               <button

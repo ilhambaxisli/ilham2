@@ -43,7 +43,7 @@ self.addEventListener('push', (event) => {
     self.registration.showNotification(payload.title, {
       body: payload.body,
       icon: payload.icon,
-      badge: '/favicon-96x96.png',
+      badge: '/badge-96x96.png',
       tag: payload.tag,
       renotify: true,
       data: { url: payload.url },
@@ -60,6 +60,10 @@ self.addEventListener('notificationclick', (event) => {
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
       for (const client of clientList) {
         if ('focus' in client) {
+          if (typeof client.postMessage === 'function') {
+            client.postMessage({ type: 'ENDIRIM_NOTIFICATION_NAVIGATE', url: rawUrl });
+            return client.focus();
+          }
           if (client.url !== targetUrl && 'navigate' in client) {
             return client.navigate(targetUrl).then((navigated) => (navigated ? navigated.focus() : client.focus()));
           }
