@@ -251,6 +251,16 @@ export interface PushSubscriptionRecord {
   p256dh: string;
   auth: string;
   userAgent?: string;
+  marketIds?: string[] | null;
+  tomorrowAlerts?: boolean;
+  isStandalone?: boolean;
+}
+
+export interface PushMarketBreakdownItem {
+  id: string;
+  name: string;
+  path: string;
+  count: number;
 }
 
 export interface SendBroadcastPushParams {
@@ -259,6 +269,10 @@ export interface SendBroadcastPushParams {
   url?: string;
   tag?: string;
   adminSecret: string;
+  marketIds?: string[] | null;
+  marketBreakdown?: PushMarketBreakdownItem[];
+  isTomorrowAlert?: boolean;
+  onlyStandalone?: boolean;
 }
 
 export interface SendBroadcastPushResult {
@@ -307,8 +321,32 @@ export const savePushSubscription = async (record: PushSubscriptionRecord): Prom
       p_p256dh: record.p256dh,
       p_auth: record.auth,
       p_user_agent: record.userAgent || null,
+      p_market_ids: record.marketIds === undefined ? null : record.marketIds,
+      p_tomorrow_alerts: record.tomorrowAlerts ?? true,
+      p_is_standalone: record.isStandalone ?? false,
     });
+
     if (error) {
+      const msg = `${error.code || ''} ${error.message || ''}`.toLowerCase();
+      const isMissingExtendedSignature =
+        msg.includes('pgrst202') ||
+        msg.includes('could not find the function') ||
+        msg.includes('p_market_ids');
+
+      if (isMissingExtendedSignature) {
+        const fallback = await supabase.rpc('upsert_push_subscription', {
+          p_endpoint: record.endpoint,
+          p_p256dh: record.p256dh,
+          p_auth: record.auth,
+          p_user_agent: record.userAgent || null,
+        });
+        if (fallback.error) {
+          console.error('Error saving push subscription:', fallback.error);
+          return false;
+        }
+        return true;
+      }
+
       console.error('Error saving push subscription:', error);
       return false;
     }
@@ -343,6 +381,10 @@ export const sendBroadcastPush = async ({
   url = '/',
   tag,
   adminSecret,
+  marketIds = null,
+  marketBreakdown,
+  isTomorrowAlert = false,
+  onlyStandalone = true,
 }: SendBroadcastPushParams): Promise<SendBroadcastPushResult> => {
   if (!activeSupabaseUrl || !activeSupabaseKey) {
     return { ok: false, error: 'Supabase bağlantısı aktiv deyil.' };
@@ -362,6 +404,10 @@ export const sendBroadcastPush = async ({
         body: body.trim(),
         url: url.trim() || '/',
         tag: tag || `endirim-${Date.now()}`,
+        marketIds,
+        ...(Array.isArray(marketBreakdown) && marketBreakdown.length > 0 ? { marketBreakdown } : {}),
+        isTomorrowAlert,
+        onlyStandalone,
       }),
     });
 

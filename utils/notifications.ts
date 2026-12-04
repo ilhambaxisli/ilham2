@@ -13,6 +13,8 @@ export interface NotificationPreferences {
   favoriteAlerts: boolean;
   /** null means all markets are selected; array restricts notifications to listed market IDs */
   selectedMarketIds: string[] | null;
+  /** true when user explicitly customized markets inside notification settings */
+  manualMarketSelection?: boolean;
 }
 
 export interface WebPushSyncResult {
@@ -29,6 +31,7 @@ const DEFAULT_PREFS: NotificationPreferences = {
   newDiscounts: true,
   favoriteAlerts: true,
   selectedMarketIds: null,
+  manualMarketSelection: false,
 };
 
 let swRegistrationPromise: Promise<ServiceWorkerRegistration | null> | null = null;
@@ -90,6 +93,7 @@ export const loadNotificationPreferences = (): NotificationPreferences => {
       newDiscounts: typeof parsed?.newDiscounts === 'boolean' ? parsed.newDiscounts : true,
       favoriteAlerts: typeof parsed?.favoriteAlerts === 'boolean' ? parsed.favoriteAlerts : true,
       selectedMarketIds: normalizeSelectedMarketIds(parsed?.selectedMarketIds),
+      manualMarketSelection: typeof parsed?.manualMarketSelection === 'boolean' ? parsed.manualMarketSelection : false,
     };
   } catch {
     return { ...DEFAULT_PREFS };
@@ -201,7 +205,18 @@ export const getWebPushSubscriptionStatus = async (): Promise<boolean> => {
   }
 };
 
-export const syncDeviceWebPushSubscription = async (): Promise<WebPushSyncResult> => {
+const isStandaloneDisplayMode = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  return (
+    window.matchMedia('(display-mode: standalone)').matches ||
+    (window.navigator as unknown as { standalone?: boolean }).standalone === true
+  );
+};
+
+export const syncDeviceWebPushSubscription = async (
+  prefsOverride?: NotificationPreferences,
+  isStandaloneOverride?: boolean
+): Promise<WebPushSyncResult> => {
   if (!isWebPushSupported()) {
     return { supported: false, subscribed: false, error: 'PushManager dəstəklənmir' };
   }
@@ -210,6 +225,11 @@ export const syncDeviceWebPushSubscription = async (): Promise<WebPushSyncResult
   }
   if (!isSupabaseInitialized()) {
     return { supported: true, subscribed: false, error: 'Supabase hazır deyil' };
+  }
+
+  const standaloneFlag = isStandaloneOverride ?? isStandaloneDisplayMode();
+  if (!standaloneFlag) {
+    return { supported: true, subscribed: false, error: 'Yalnız yüklənmiş tətbiq rejimində aktivdir' };
   }
 
   try {
@@ -251,11 +271,15 @@ export const syncDeviceWebPushSubscription = async (): Promise<WebPushSyncResult
       return { supported: true, subscribed: false, error: 'Push açarları oxunmadı' };
     }
 
+    const effectivePrefs = prefsOverride ?? loadNotificationPreferences();
     const saved = await savePushSubscription({
       endpoint: sub.endpoint,
       p256dh: keys.p256dh,
       auth: keys.auth,
       userAgent: typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 220) : undefined,
+      marketIds: effectivePrefs.selectedMarketIds,
+      tomorrowAlerts: effectivePrefs.favoriteAlerts,
+      isStandalone: standaloneFlag,
     });
 
     return {
@@ -294,7 +318,8 @@ export const requestAppNotificationPermission = async (): Promise<NotificationPe
     try {
       result = await window.Notification.requestPermission();
     } catch {
-      result = getNotificationPermissionStatus() === 'granted' ? 'granted' : 'denied';
+      const fallback = getNotificationPermissionStatus();
+      result = fallback === 'unsupported' ? 'denied' : fallback;
     }
   }
 

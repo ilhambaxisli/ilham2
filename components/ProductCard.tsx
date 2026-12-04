@@ -174,8 +174,8 @@ export const extractQuantityAndCleanName = (productName: string): CleanProductIn
   if (!productName) return { cleanName: '', quantity: null };
   const raw = productName.trim();
 
-  // Pattern matches quantity/weight tokens like "600 q", "400 q", "1 kg", "100 qr", "250 ml", "1 lt", etc.
-  const pattern = /(?:^|\s|\()(\d+(?:[.,]\d+)?\s*(?:[xX*]\s*\d+(?:[.,]\d+)?)?\s*(?:kq|kg|qr|gr|q|g|ml|litr|lt|l|[əƏ]d[əƏ]dl[iİı]|[əƏ]d[əƏ]d|ededl[iİı]|eded|[əƏ]dl[iİı]|edl[iİı]|[əƏ]d\.?|[əƏ]d|ed|dənə|dene|paçka|pack))(?:\)|$|\s)/i;
+  // Pattern matches quantity/weight tokens like "600 q", "400 q", "1 kg", "100 qr", "250 ml", "1 lt", "25 ədəd", etc.
+  const pattern = /(?:^|\s|\()(\d+(?:[.,]\d+)?\s*(?:[xX*]\s*\d+(?:[.,]\d+)?)?\s*(?:kq|kg|qr|gr|q|g|ml|litr|lt|l|[əƏ]d[əƏ]dl[iİı]|[əƏ]d[əƏ]d|ededl[iİı]|eded|[əƏ]dl[iİı]|edl[iİı]|[əƏ]d\.?|[əƏ]d|ed\.?|dənə|dene|paçka|pack))(?:\)|$|\s)/i;
 
   const match = raw.match(pattern);
   if (match && match[1]) {
@@ -197,8 +197,25 @@ export const extractQuantityAndCleanName = (productName: string): CleanProductIn
       .trim();
 
     if (cleaned.length > 0) {
-      const badgeQuantity = matchedToken.replace(/\s*(?:[əƏ]d[əƏ]dl[iİı]|[əƏ]d[əƏ]d|ededl[iİı]|eded|[əƏ]dl[iİı]|edl[iİı]|[əƏ]d\.?|ed)$/i, '').trim() || matchedToken;
+      const badgeQuantity = matchedToken.replace(/\s*(?:[əƏ]d[əƏ]dl[iİı]|[əƏ]d[əƏ]d|ededl[iİı]|eded|[əƏ]dl[iİı]|edl[iİı]|[əƏ]d\.?|ed\.?)$/i, 'əd.').trim() || matchedToken;
       return { cleanName: cleaned, quantity: badgeQuantity };
+    }
+  }
+
+  // Standalone "kg" or "kq" without a preceding number (e.g. "Qırmızı alma kq", "Banan (kg)") => "1 kg"
+  const standaloneKgPattern = /(?:^|\s|\(|,|\/|-)((?:kq|kg)\.?)(?:\)|$|[\s,;.])/i;
+  const kgMatch = raw.match(standaloneKgPattern);
+  if (kgMatch && kgMatch[1]) {
+    const cleaned = raw
+      .replace(kgMatch[0], ' ')
+      .replace(/\(\s*\)/g, ' ')
+      .replace(/\s*[,/-]\s*$/, '')
+      .replace(/^\s*[,/-]\s*/, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+
+    if (cleaned.length > 0) {
+      return { cleanName: cleaned, quantity: '1 kg' };
     }
   }
 
@@ -666,7 +683,9 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
         )}
 
         {/* Product Image Container */}
-        <div className={`
+        <div
+          data-search-product-image="true"
+          className={`
           ${isMiniRow
             ? 'w-[78px] h-[78px] min-[380px]:w-[84px] min-[380px]:h-[84px] sm:w-[92px] sm:h-[92px] md:w-[96px] md:h-[96px] lg:w-[100px] lg:h-[100px] rounded-lg shrink-0'
             : isPureList
@@ -834,14 +853,22 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
             );
           })()}
 
-          {/* Countdown Badge: Left-center translucent yellow/white 'x günə bitir' in 2-col mode; bottom-left icon badge in 3-col/other modes */}
+          {/* Countdown Badge: Left-center in 2-col mode; bottom-left in 3-col mode; bottom-left icon badge in mini/list modes */}
           {!isUpcoming && !hideCountdown && countdownInfo && countdownInfo.daysLeft >= 0 && (
-            !isThreeColMobile && !isMini && !isListMode && !isRowOnMobile ? (
+            !isMini && !isListMode && !isRowOnMobile ? (
               <div
-                className="absolute left-0 top-1/2 -translate-y-1/2 z-10 pointer-events-none"
+                className={`absolute left-0 ${
+                  isThreeColMobile ? 'bottom-1 sm:bottom-1.5' : 'top-1/2 -translate-y-1/2'
+                } z-10 pointer-events-none`}
                 title={`Bitmə tarixi: ${countdownInfo.formattedDate} (${countdownInfo.daysLeft === 0 ? 'Bu gün bitir' : `${countdownInfo.daysLeft} gün qaldı`})`}
               >
-                <span className="inline-flex items-center bg-yellow-500/80 backdrop-blur-[2px] text-white border-y border-r border-yellow-400/60 font-black rounded-r-md shadow-sm tracking-tight leading-none whitespace-nowrap select-none text-xs min-[380px]:text-[12.5px] sm:text-[13px] pl-1.5 pr-2 sm:pl-2 sm:pr-2.5 py-1 sm:py-1.5">
+                <span
+                  className={`inline-flex items-center bg-yellow-500/80 backdrop-blur-[2px] text-white border-y border-r border-yellow-400/60 font-black rounded-r-md shadow-sm tracking-tight leading-none whitespace-nowrap select-none ${
+                    isThreeColMobile
+                      ? 'text-[10px] min-[380px]:text-[10.5px] sm:text-[12.5px] pl-1 pr-1.5 sm:pl-2 sm:pr-2.5 py-0.5 sm:py-1.5'
+                      : 'text-xs min-[380px]:text-[12.5px] sm:text-[13px] pl-1.5 pr-2 sm:pl-2 sm:pr-2.5 py-1 sm:py-1.5'
+                  }`}
+                >
                   <span className="drop-shadow-[0_1px_1px_rgba(0,0,0,0.3)]">
                     {countdownInfo.daysLeft === 0 ? 'Bu gün bitir' : `${countdownInfo.daysLeft} günə bitir`}
                   </span>
@@ -879,10 +906,10 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
             )
           )}
 
-          {/* Bottom Right: Quantity/Weight Badge */}
-          {quantityBadge && (
+          {/* Bottom Right: Quantity/Weight Badge (shown next to product name in 3-col mode) */}
+          {!isThreeColMobile && quantityBadge && (
             <div 
-              className={`absolute bottom-1 right-1 sm:bottom-1.5 sm:right-1.5 z-10 bg-black text-white font-black ${isMiniRow ? 'text-[8.5px] sm:text-[10px] px-1.5 py-0.5' : isThreeColMobile ? 'text-[10.5px] sm:text-xs md:text-[13px] px-1.5 sm:px-2 py-0.5 sm:py-1' : isMini ? 'text-[10px] sm:text-xs px-2 py-0.5' : 'text-xs sm:text-[13px] px-2 sm:px-2.5 py-0.5 sm:py-1'} rounded-md shadow-md tracking-tight leading-none select-none pointer-events-none`}
+              className={`absolute bottom-1 right-1 sm:bottom-1.5 sm:right-1.5 z-10 bg-black text-white font-black ${isMiniRow ? 'text-[8.5px] sm:text-[10px] px-1.5 py-0.5' : isMini ? 'text-[10px] sm:text-xs px-2 py-0.5' : 'text-xs sm:text-[13px] px-2 sm:px-2.5 py-0.5 sm:py-1'} rounded-md shadow-md tracking-tight leading-none select-none pointer-events-none`}
               title={`Miqdar / Çəki: ${quantityBadge}`}
             >
               {quantityBadge}
@@ -899,7 +926,7 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
             : isRowOnMobile
               ? 'flex-1 min-w-0 pl-3.5 sm:pl-2.5 p-1 sm:p-2.5 flex flex-col justify-between h-full'
               : isThreeColMobile
-                ? 'p-1.5 sm:p-2.5 flex-1 flex flex-col justify-between'
+                ? 'px-1.5 pt-1 pb-1.5 sm:px-2 sm:pt-1.5 sm:pb-2 flex-1 flex flex-col justify-start'
                 : `${isMini ? 'p-2 sm:p-2.5' : 'p-2 sm:p-2.5'} flex-1 flex flex-col justify-between`
       }`}>
         <div>
@@ -911,13 +938,13 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
                 : isRowOnMobile
                   ? 'min-h-0 sm:min-h-[2.65rem] pr-6 sm:pr-0'
                   : isThreeColMobile
-                    ? 'min-h-[2.25rem] sm:min-h-[2.65rem]'
+                    ? 'min-h-0'
                     : isMini
                       ? 'min-h-[2.2rem] sm:min-h-[2.45rem]'
                       : 'min-h-[3.2rem] sm:min-h-[3.6rem]'
           } flex items-start`}>
             <WholeWordsTitle
-              text={product.productName}
+              text={isThreeColMobile && quantityBadge ? cleanName : product.productName}
               maxLines={isMiniRow || (!isThreeColMobile && !isMini && !isPureList && !isRowOnMobile) ? 3 : 2}
               className={`font-bold text-gray-900 ${
                 isMiniRow
@@ -927,7 +954,7 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
                     : isRowOnMobile
                       ? 'leading-[1.22] text-[15.5px] min-[380px]:text-[16.5px] sm:text-sm md:text-[15px]'
                       : isThreeColMobile
-                        ? 'leading-[1.22] text-[12.5px] min-[380px]:text-[13px] sm:text-sm md:text-[15px]'
+                        ? 'leading-[1.16] text-[12.5px] min-[380px]:text-[13px] sm:text-sm md:text-[15px] min-h-[2.34em]'
                         : isMini
                           ? 'leading-[1.22] text-xs sm:text-[13px]'
                           : 'leading-[1.18] text-[17px] min-[380px]:text-[18.5px] sm:text-xl md:text-[22px]'
@@ -936,8 +963,18 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
           </div>
         </div>
         
-        {/* Price Row */}
-        <div className={`${isMiniRow ? 'mt-1 pt-1' : isThreeColMobile || isMini ? 'mt-1.5 sm:mt-2 pt-1.5 flex-wrap sm:flex-nowrap' : 'mt-2 pt-1.5'} border-t border-gray-100 flex items-center justify-between gap-1`}>
+        {/* Price Row (in 3-col mode, plain black gramaj sits on top-left directly above the side-by-side prices) */}
+        <div className={`${isMiniRow ? 'mt-1 pt-1' : isThreeColMobile ? 'mt-1 pt-1' : isMini ? 'mt-1.5 sm:mt-2 pt-1.5' : 'mt-2 pt-1.5'} border-t border-gray-100 flex ${isThreeColMobile ? 'flex-col items-stretch gap-0.5' : 'items-center justify-between gap-1'}`}>
+          {isThreeColMobile && quantityBadge && (
+            <div className="text-left leading-none">
+              <span
+                className="text-[10.5px] min-[380px]:text-[11px] sm:text-xs font-extrabold text-black tracking-tight leading-none whitespace-nowrap select-none"
+                title={`Miqdar / Çəki: ${quantityBadge}`}
+              >
+                {quantityBadge}
+              </span>
+            </div>
+          )}
           {/* Left: Prices */}
           <div className={isMini && !isMiniRow ? 'flex flex-col items-start justify-center gap-0.5 min-h-[2.4rem] sm:min-h-[2.7rem] min-w-0' : `flex flex-wrap items-baseline ${isThreeColMobile || isMiniRow ? 'gap-x-1 sm:gap-x-1.5' : 'gap-x-1.5'} gap-y-0.5 min-w-0`}>
             <span className={`font-black ${isExpired ? 'text-gray-500' : 'text-emerald-600'} leading-none ${
@@ -948,7 +985,7 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
                   : isRowOnMobile
                     ? 'text-xl min-[380px]:text-2xl sm:text-xl'
                     : isThreeColMobile
-                      ? 'text-[15px] min-[400px]:text-[16.5px] sm:text-xl'
+                      ? 'text-[16.5px] min-[380px]:text-[18px] min-[400px]:text-[19px] sm:text-[22px]'
                       : isMini
                         ? 'text-[15px] sm:text-lg'
                         : 'text-lg sm:text-xl'

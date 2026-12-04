@@ -45,6 +45,9 @@ const AdminPushModal: React.FC<AdminPushModalProps> = ({
   const [title, setTitle] = useState('endirim.net – Yeni Endirimlər!');
   const [body, setBody] = useState('');
   const [targetUrl, setTargetUrl] = useState('/');
+  const [targetMarketIds, setTargetMarketIds] = useState<string[] | null>(null);
+  const [isTomorrowAlert, setIsTomorrowAlert] = useState(false);
+  const [onlyStandalone, setOnlyStandalone] = useState(true);
   const [showBatchBuilder, setShowBatchBuilder] = useState(false);
   const [marketCounts, setMarketCounts] = useState<Record<string, string>>({});
   const [adminSecret, setAdminSecret] = useState(() => {
@@ -103,11 +106,12 @@ const AdminPushModal: React.FC<AdminPushModalProps> = ({
       batchEntries.map((entry) => ({ name: entry.market.name, count: entry.count })),
       5
     );
+    setTargetMarketIds(batchEntries.map((entry) => entry.market.id));
     if (batchEntries.length === 1) {
       const only = batchEntries[0];
       setTitle(`${only.market.name} – ${only.count} yeni endirim!`);
       setBody(`${only.market.name}: ${only.count} yeni endirimli məhsul əlavə edildi.`);
-      setTargetUrl(only.market.path);
+      setTargetUrl(isTomorrowAlert ? `${only.market.path}?bolme=sabah` : only.market.path);
     } else {
       setTitle(`endirim.net – ${batchTotalCount} yeni endirim!`);
       setBody(`${summaryText} yeni endirimli məhsul əlavə edildi.`);
@@ -116,6 +120,18 @@ const AdminPushModal: React.FC<AdminPushModalProps> = ({
     setResult(null);
     setValidationError('');
     setShowBatchBuilder(false);
+  };
+
+  const handleToggleTargetMarket = (marketId: string) => {
+    const allIds = marketOptions.map((m) => m.id);
+    const currentSet = new Set(targetMarketIds === null ? allIds : targetMarketIds);
+    if (currentSet.has(marketId)) {
+      currentSet.delete(marketId);
+    } else {
+      currentSet.add(marketId);
+    }
+    const nextIds = allIds.filter((id) => currentSet.has(id));
+    setTargetMarketIds(nextIds.length === allIds.length ? null : nextIds);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -142,6 +158,10 @@ const AdminPushModal: React.FC<AdminPushModalProps> = ({
       setValidationError('Bildiriş mətnini daxil edin.');
       return;
     }
+    if (Array.isArray(targetMarketIds) && targetMarketIds.length === 0) {
+      setValidationError('Ən azı 1 hədəf market seçin və ya "Hamısı" seçimini aktiv edin.');
+      return;
+    }
     if (!adminSecret.trim()) {
       setValidationError('Supabase-də təyin etdiyiniz PUSH_ADMIN_SECRET şifrəsini daxil edin.');
       return;
@@ -159,11 +179,25 @@ const AdminPushModal: React.FC<AdminPushModalProps> = ({
 
     setIsSending(true);
     try {
+      const marketBreakdown =
+        batchEntries.length > 0
+          ? batchEntries.map((entry) => ({
+              id: entry.market.id,
+              name: entry.market.name,
+              path: entry.market.path,
+              count: entry.count,
+            }))
+          : undefined;
+
       const res = await sendBroadcastPush({
         title: title.trim(),
         body: body.trim(),
         url: targetUrl.trim() || '/',
         adminSecret: adminSecret.trim(),
+        marketIds: targetMarketIds,
+        marketBreakdown,
+        isTomorrowAlert,
+        onlyStandalone,
       });
       setResult(res);
     } finally {
@@ -222,6 +256,7 @@ const AdminPushModal: React.FC<AdminPushModalProps> = ({
                   onClick={() => {
                     setTitle(tpl.title);
                     setBody(tpl.body);
+                    setIsTomorrowAlert(tpl.label === 'Sabahkı fürsət');
                     setResult(null);
                     setValidationError('');
                   }}
@@ -346,8 +381,16 @@ const AdminPushModal: React.FC<AdminPushModalProps> = ({
                   <select
                     value={isKnownOption ? targetUrl : '__custom__'}
                     onChange={(e) => {
-                      if (e.target.value !== '__custom__') {
-                        setTargetUrl(e.target.value);
+                      const nextUrl = e.target.value;
+                      if (nextUrl !== '__custom__') {
+                        setTargetUrl(nextUrl);
+                        setIsTomorrowAlert(nextUrl.includes('bolme=sabah'));
+                        const matchedMarket = marketOptions.find(
+                          (m) => nextUrl === m.path || nextUrl === `${m.path}?bolme=sabah`
+                        );
+                        if (matchedMarket) {
+                          setTargetMarketIds([matchedMarket.id]);
+                        }
                       }
                     }}
                     className="w-full px-3 py-2.5 rounded-xl border border-gray-200 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 outline-none text-sm font-medium text-gray-800 bg-white"
@@ -389,6 +432,66 @@ const AdminPushModal: React.FC<AdminPushModalProps> = ({
               </div>
             );
           })()}
+
+          {/* Delivery Targeting (Only Standalone + Selected Markets + Tomorrow flag) */}
+          <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-200/80 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-extrabold text-gray-800">Hədəf auditoriya</span>
+              {marketOptions.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setTargetMarketIds(targetMarketIds === null ? [] : null)}
+                  className="text-[11px] font-bold text-emerald-700 hover:text-emerald-800 cursor-pointer"
+                >
+                  {targetMarketIds === null ? 'Hamısı seçilidir' : 'Hamısını seç'}
+                </button>
+              )}
+            </div>
+
+            {marketOptions.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {marketOptions.map((m) => {
+                  const active = targetMarketIds === null || targetMarketIds.includes(m.id);
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => handleToggleTargetMarket(m.id)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-emerald-600 border-emerald-600 text-white'
+                          : 'bg-white border-gray-200 text-gray-500 hover:border-gray-300'
+                      }`}
+                    >
+                      {m.name}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-0.5">
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-gray-700 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={onlyStandalone}
+                  onChange={(e) => setOnlyStandalone(e.target.checked)}
+                  className="rounded border-gray-300 text-emerald-600 focus:ring-emerald-500"
+                />
+                <span>Yalnız tətbiqi yükləyənlərə (Kısayol)</span>
+              </label>
+
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-gray-700 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={isTomorrowAlert}
+                  onChange={(e) => setIsTomorrowAlert(e.target.checked)}
+                  className="rounded border-gray-300 text-emerald-600 focus:ring-emerald-500"
+                />
+                <span>Sabahkı məhsullar bildirişi</span>
+              </label>
+            </div>
+          </div>
 
           {/* Push Admin Secret */}
           <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-200/80 space-y-2">

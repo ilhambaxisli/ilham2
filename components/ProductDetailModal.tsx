@@ -10,12 +10,15 @@ import {
   ArrowRight,
   Heart,
   ShoppingBag,
-  Megaphone
+  Megaphone,
+  Copy,
+  Check
 } from 'lucide-react';
 import { DiscountProduct, MarketData, BannerData } from '../types';
 import { parseDateString, extractProductEndDate, calculateDaysLeft, extractQuantityAndCleanName, getExplicitProductImageUrl } from './ProductCard';
 import OpportunityDetailModal, { OpportunityItem } from './OpportunityDetailModal';
 import SwipeAdSlide from './SwipeAdSlide';
+import { normalizeProductNameForMatch } from '../utils/productNameNormalizer';
 
 export interface ModalProductItem {
   product: DiscountProduct;
@@ -363,7 +366,7 @@ const getOrBuildMarketPriceIndex = (allMarkets: MarketData[]): Map<string, Cache
       : [{ endDate: undefined, products: market.products || [] }];
     catalogs.forEach(cat => {
       (cat.products || []).forEach(prod => {
-        const key = (prod.productName || '').trim().toLowerCase();
+        const key = normalizeProductNameForMatch(prod.productName);
         if (!key) return;
         const price = parsePriceNumberFast(prod.newPrice);
         if (isNaN(price)) return;
@@ -458,6 +461,14 @@ const ProductDetailModalContent: React.FC<ProductDetailModalContentProps> = ({
   const [burstSlideIdx, setBurstSlideIdx] = useState<number | null>(null);
   const [heartBurstPhase, setHeartBurstPhase] = useState<'hidden' | 'pop' | 'fade'>('hidden');
   const [quickOpportunityItem, setQuickOpportunityItem] = useState<OpportunityItem | null>(null);
+  const [copiedSlideIdx, setCopiedSlideIdx] = useState<number | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   const modalWrapperRef = useRef<HTMLDivElement | null>(null);
   const modalShellRef = useRef<HTMLDivElement | null>(null);
@@ -873,7 +884,7 @@ const ProductDetailModalContent: React.FC<ProductDetailModalContentProps> = ({
   }, [allMarkets]);
 
   const getCheaperAlternativesForSlide = useCallback((prod: DiscountProduct, curMarketId?: string, curMarketName?: string) => {
-    const key = (prod.productName || '').trim().toLowerCase();
+    const key = normalizeProductNameForMatch(prod.productName);
     const currentPrice = parsePriceNumberFast(prod.newPrice);
     if (!key || isNaN(currentPrice)) return [];
     const candidates = allProductsPriceIndex.get(key);
@@ -915,7 +926,7 @@ const ProductDetailModalContent: React.FC<ProductDetailModalContentProps> = ({
   }, [allProductsPriceIndex]);
 
   const openPriceComparisonPopup = useCallback((prod: DiscountProduct, explicitFallbackImg?: string, fallbackMarketId?: string) => {
-    const key = (prod.productName || '').trim().toLowerCase();
+    const key = normalizeProductNameForMatch(prod.productName);
     if (!key) return;
     const candidates = allProductsPriceIndex.get(key) || [];
     const byMarket = new Map<string, {
@@ -1020,6 +1031,44 @@ const ProductDetailModalContent: React.FC<ProductDetailModalContentProps> = ({
       burstTimersRef.current.push(t1, t2);
     });
   }, [onEnsureFavoriteItem, onEnsureFavorite, onToggleFavorite]);
+
+  const handleCopyProductName = useCallback(async (name: string, idx: number) => {
+    const cleanText = (name || '').trim();
+    if (!cleanText) return;
+    let copied = false;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(cleanText);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+    if (!copied) {
+      try {
+        const textarea = document.createElement('textarea');
+        textarea.value = cleanText;
+        textarea.setAttribute('readonly', '');
+        textarea.style.position = 'fixed';
+        textarea.style.top = '-9999px';
+        textarea.style.left = '-9999px';
+        document.body.appendChild(textarea);
+        textarea.select();
+        textarea.setSelectionRange(0, cleanText.length);
+        copied = document.execCommand('copy');
+        document.body.removeChild(textarea);
+      } catch {
+        copied = false;
+      }
+    }
+    if (copied) {
+      setCopiedSlideIdx(idx);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        setCopiedSlideIdx((prev) => (prev === idx ? null : prev));
+      }, 1800);
+    }
+  }, []);
 
   const hasPrev = activeIdx > 0;
   const hasNext = activeIdx < deckEntries.length - 1;
@@ -1224,14 +1273,14 @@ const ProductDetailModalContent: React.FC<ProductDetailModalContentProps> = ({
                       return;
                     }
                     const target = e.target as HTMLElement | null;
-                    if (target?.closest('[data-upcoming-strip]')) return;
+                    if (target?.closest('[data-upcoming-strip]') || target?.closest('[data-copyable-title]')) return;
                     const touch = e.touches[0];
                     tapStartRef.current = { x: touch.clientX, y: touch.clientY, time: Date.now() };
                   }}
                   onTouchEnd={(e) => {
                     lastTouchTimeRef.current = Date.now();
                     const target = e.target as HTMLElement;
-                    if (target.closest('button') || target.closest('a') || target.closest('[data-upcoming-strip]')) return;
+                    if (target.closest('button') || target.closest('a') || target.closest('[data-upcoming-strip]') || target.closest('[data-copyable-title]')) return;
                     if (!tapStartRef.current || isActiveAdSlide) return;
                     const touch = e.changedTouches[0];
                     const tdx = Math.abs(touch.clientX - tapStartRef.current.x);
@@ -1254,7 +1303,7 @@ const ProductDetailModalContent: React.FC<ProductDetailModalContentProps> = ({
                   onDoubleClick={(e) => {
                     if (Date.now() - lastTouchTimeRef.current < 600 || isActiveAdSlide) return;
                     const target = e.target as HTMLElement;
-                    if (target.closest('button') || target.closest('a') || target.closest('[data-upcoming-strip]')) return;
+                    if (target.closest('button') || target.closest('a') || target.closest('[data-upcoming-strip]') || target.closest('[data-copyable-title]')) return;
                     if (activeItem) {
                       triggerHeartBurst(activeItem, activeIdx);
                     }
@@ -1440,19 +1489,19 @@ const ProductDetailModalContent: React.FC<ProductDetailModalContentProps> = ({
                           }`}
                         >
                           <div>
-                            <div className="flex items-center justify-between gap-1.5 shrink-0">
-                              <span className="inline-block px-1.5 sm:px-2 py-0.5 text-[9.5px] sm:text-[10.5px] font-bold text-gray-600 bg-gray-100 rounded-lg truncate">
+                            <div className="flex items-center justify-between gap-2 shrink-0">
+                              <span className="inline-block px-2 sm:px-2.5 py-1 text-[11px] sm:text-xs font-bold text-gray-600 bg-gray-100 rounded-lg truncate min-w-0">
                                 {p.category}
                               </span>
 
                               {countdownInfo || formattedEndDate ? (
-                                <div className={`flex items-center gap-1 px-1.5 sm:px-2 py-0.5 rounded-lg text-[9.5px] sm:text-[10.5px] font-bold border shadow-2xs shrink-0 ${countdownInfo?.badgeStyle || 'text-amber-800 bg-amber-50 border-amber-200/80'}`}>
-                                  <Clock className={`w-2.5 h-2.5 sm:w-3 sm:h-3 shrink-0 ${countdownInfo?.iconColor || 'text-amber-600'}`} />
+                                <div className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg text-xs sm:text-sm font-extrabold border shadow-2xs shrink-0 whitespace-nowrap bg-yellow-300 text-gray-950 border-yellow-400">
+                                  <Clock className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-yellow-900" strokeWidth={2.4} />
                                   <span>Bitmə: {countdownInfo ? countdownInfo.label : formattedEndDate}</span>
                                 </div>
                               ) : (
-                                <div className="flex items-center gap-1 text-gray-600 bg-gray-50 px-1.5 sm:px-2 py-0.5 rounded-lg text-[9.5px] sm:text-[10.5px] font-semibold border border-gray-200 shrink-0">
-                                  <Clock className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-gray-400 shrink-0" />
+                                <div className="flex items-center gap-1.5 text-gray-600 bg-gray-50 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg text-xs sm:text-sm font-bold border border-gray-200 shrink-0 whitespace-nowrap">
+                                  <Clock className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-gray-400 shrink-0" strokeWidth={2.2} />
                                   <span>Müddətsiz</span>
                                 </div>
                               )}
@@ -1462,9 +1511,39 @@ const ProductDetailModalContent: React.FC<ProductDetailModalContentProps> = ({
 
                             <div className="flex items-start justify-between gap-2">
                               <div className="flex-1 min-w-0">
-                                <h2 className="text-[23px] min-[380px]:text-[25px] sm:text-[28px] md:text-[30px] font-extrabold text-gray-900 leading-[1.18] break-words select-none touch-pan-y">
+                                <h2
+                                  data-copyable-title="true"
+                                  style={{ WebkitUserSelect: 'text', userSelect: 'text', WebkitTouchCallout: 'default' }}
+                                  className="text-[23px] min-[380px]:text-[25px] sm:text-[28px] md:text-[30px] font-extrabold text-gray-900 leading-[1.18] break-words select-text cursor-text touch-pan-y"
+                                >
                                   {p.productName}
                                 </h2>
+                                <button
+                                  type="button"
+                                  data-copyable-title="true"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleCopyProductName(p.productName, idx);
+                                  }}
+                                  className={`mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] sm:text-xs font-bold border transition-colors cursor-pointer ${
+                                    copiedSlideIdx === idx
+                                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                      : 'bg-gray-100/90 hover:bg-gray-200/80 text-gray-600 hover:text-gray-800 border-gray-200/80'
+                                  }`}
+                                  title="Məhsulun adını kopyala"
+                                >
+                                  {copiedSlideIdx === idx ? (
+                                    <>
+                                      <Check className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                                      <span>Kopyalandı</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Copy className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                                      <span>Adı kopyala</span>
+                                    </>
+                                  )}
+                                </button>
                               </div>
 
                               <div className="flex flex-col items-end shrink-0 text-right">

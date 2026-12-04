@@ -12,6 +12,7 @@ import {
 import { DiscountProduct, MarketData, ProductCategory, BannerData } from '../types';
 import { extractQuantityAndCleanName, extractProductEndDate, calculateDaysLeft } from './ProductCard';
 import SwipeAdSlide from './SwipeAdSlide';
+import { normalizeProductNameForMatch } from '../utils/productNameNormalizer';
 
 export interface OpportunityVariant {
   marketId: string;
@@ -312,12 +313,15 @@ const OpportunityDetailModalContent: React.FC<OpportunityDetailModalProps> = ({
 
   const resolveProductForMarket = useCallback((item: OpportunityItem, cheapestVariant: OpportunityVariant): DiscountProduct => {
     const mkt = allMarkets.find(m => m.id === cheapestVariant.marketId);
-    const norm = (item.productName || '').trim().toLowerCase();
+    const exactNorm = (item.productName || '').trim().toLowerCase();
+    const canonNorm = normalizeProductNameForMatch(item.productName);
     if (mkt) {
       const prods = mkt.catalogs && mkt.catalogs.length > 0
         ? mkt.catalogs.flatMap(c => c.products || [])
         : (mkt.products || []);
-      const found = prods.find(p => (p.productName || '').trim().toLowerCase() === norm);
+      const found =
+        prods.find(p => (p.productName || '').trim().toLowerCase() === exactNorm) ||
+        prods.find(p => normalizeProductNameForMatch(p.productName) === canonNorm);
       if (found) return found;
     }
     return {
@@ -771,7 +775,7 @@ const OpportunityDetailModalContent: React.FC<OpportunityDetailModalProps> = ({
                               {/* Bottom-Left on Image: Expiration / End Date Countdown */}
                               {bestCountdown && (
                                 <div
-                                  className={`absolute bottom-1.5 left-1.5 z-20 inline-flex items-center gap-1 px-1.5 sm:px-2 py-0.5 rounded-md font-black text-[9.5px] sm:text-[11px] leading-none shadow-sm pointer-events-none ${
+                                  className={`absolute bottom-1.5 left-1.5 z-20 inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-lg font-black text-[11px] sm:text-xs leading-none shadow-sm pointer-events-none ${
                                     bestCountdown.daysLeft < 0
                                       ? 'bg-gray-200 text-gray-600'
                                       : bestCountdown.daysLeft <= 1
@@ -780,7 +784,7 @@ const OpportunityDetailModalContent: React.FC<OpportunityDetailModalProps> = ({
                                   }`}
                                   title={`Bitmə tarixi: ${bestCountdown.formattedDate}`}
                                 >
-                                  <Clock className="w-2.5 h-2.5 sm:w-3 sm:h-3 shrink-0" strokeWidth={2.5} />
+                                  <Clock className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" strokeWidth={2.5} />
                                   <span>
                                     {bestCountdown.daysLeft < 0
                                       ? 'Bitib'

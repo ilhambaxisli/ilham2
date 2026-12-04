@@ -65,6 +65,7 @@ const Header: React.FC<HeaderProps> = ({
             {onNotificationClick && notificationStatus !== 'unsupported' && (
               <button
                 type="button"
+                data-notif-bell="true"
                 onClick={onNotificationClick}
                 className={`relative p-1.5 sm:p-2 rounded-full border transition-all active:scale-95 cursor-pointer ${
                   isNotifActive

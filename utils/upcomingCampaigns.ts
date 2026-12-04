@@ -48,8 +48,43 @@ export const formatUpcomingDateLabel = (dateStr?: string, todayStr = getLocalDat
 export const getShortMarketLabel = (marketName?: string): string => {
   const trimmed = (marketName || '').trim();
   if (!trimmed) return 'Market';
-  if (/^al(\s+market)?$/i.test(trimmed)) return 'Al Market';
-  return trimmed.replace(/\s+Market$/i, '').trim() || trimmed;
+  if (/^(al|bizim)(\s+market)?$/i.test(trimmed)) return trimmed;
+  return trimmed.replace(/\s+(?:super)?market$/i, '').trim() || trimmed;
+};
+
+export const formatMarketLocative = (marketName?: string): string => {
+  const short = getShortMarketLabel(marketName);
+  const lower = short.toLowerCase();
+  // Strip silent trailing -e in English "-store" borrowings (Tamstore, Bazarstore, Megastore -> -da)
+  const phoneticStem = /store$/i.test(lower) ? lower.slice(0, -1) : lower;
+  const vowelMatches = phoneticStem.match(/[aıoueəiöü]/g);
+  const lastVowel = vowelMatches ? vowelMatches[vowelMatches.length - 1] : 'a';
+  const isFrontVowel = ['e', 'ə', 'i', 'ö', 'ü'].includes(lastVowel);
+  return `${short}${isFrontVowel ? 'də' : 'da'}`;
+};
+
+export const formatUpcomingMarketSentence = (marketName: string, count: number): string => {
+  return `${formatMarketLocative(marketName)} sabah ${count} məhsul`;
+};
+
+export const formatMarketDative = (marketName?: string): string => {
+  const clean = (marketName || '').trim() || 'Market';
+  const lower = clean.toLowerCase();
+  if (/store$/i.test(lower)) {
+    return `${clean}-a`;
+  }
+  const endsWithVowel = /[aıoueəiöü]$/i.test(lower);
+  const vowelMatches = lower.match(/[aıoueəiöü]/g);
+  const lastVowel = vowelMatches ? vowelMatches[vowelMatches.length - 1] : 'e';
+  const isFrontVowel = ['e', 'ə', 'i', 'ö', 'ü'].includes(lastVowel);
+  if (endsWithVowel) {
+    return `${clean}${isFrontVowel ? 'yə' : 'ya'}`;
+  }
+  return `${clean}${isFrontVowel ? 'ə' : 'a'}`;
+};
+
+export const formatSwitchedToMarketMessage = (marketName?: string): string => {
+  return `${formatMarketDative(marketName)} keçdiniz`;
 };
 
 export const resolveMarketForCampaign = (

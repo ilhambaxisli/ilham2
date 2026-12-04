@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Clock } from 'lucide-react';
 import { DiscountProduct, MarketData } from '../types';
 import ProductCard from './ProductCard';
 import { exportGeneralProductPosterPng } from './OpportunityInstagramModal';
@@ -18,6 +18,7 @@ interface SearchMarketResultCardProps {
   onPrevMarket?: () => void;
   onNextMarket?: () => void;
   headerMode?: 'full' | 'hidden' | 'compact-name';
+  compactSublabel?: string;
   maxProductsToShow?: number;
 }
 
@@ -37,6 +38,7 @@ const SearchMarketResultCard: React.FC<SearchMarketResultCardProps> = ({
   onPrevMarket,
   onNextMarket,
   headerMode = 'full',
+  compactSublabel,
   maxProductsToShow,
 }) => {
   const [showAllProducts, setShowAllProducts] = useState<boolean>(false);
@@ -103,12 +105,20 @@ const SearchMarketResultCard: React.FC<SearchMarketResultCardProps> = ({
       }
     >
       {isCompactNameHeader ? (
-        <div data-search-compact-header="true" className="flex items-center gap-3 pb-3.5 sm:pb-4 select-none">
-          <div className="h-px flex-1 bg-gray-200/90" aria-hidden="true" />
-          <span className="text-xl sm:text-2xl md:text-[26px] font-black text-black tracking-tight text-center">
-            {market.name}
-          </span>
-          <div className="h-px flex-1 bg-gray-200/90" aria-hidden="true" />
+        <div data-search-compact-header="true" className="flex flex-col items-center gap-1.5 pb-3.5 sm:pb-4 select-none">
+          <div className="w-full flex items-center gap-3">
+            <div className="h-px flex-1 bg-gray-200/90" aria-hidden="true" />
+            <span className="text-xl sm:text-2xl md:text-[26px] font-black text-black tracking-tight text-center">
+              {market.name}
+            </span>
+            <div className="h-px flex-1 bg-gray-200/90" aria-hidden="true" />
+          </div>
+          {compactSublabel && (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200/90 text-emerald-800 text-xs sm:text-sm font-extrabold tracking-tight">
+              <Clock className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+              <span>{compactSublabel}</span>
+            </span>
+          )}
         </div>
       ) : !isHiddenHeader ? (
         /* Market Logo & Name Header (Top Left above products) */
@@ -191,6 +201,7 @@ export default React.memo(SearchMarketResultCard, (prev, next) => (
   prev.productViewMode === next.productViewMode &&
   prev.isAdmin === next.isAdmin &&
   prev.headerMode === next.headerMode &&
+  prev.compactSublabel === next.compactSublabel &&
   prev.maxProductsToShow === next.maxProductsToShow &&
   prev.hasPrevMarket === next.hasPrevMarket &&
   prev.hasNextMarket === next.hasNextMarket &&
