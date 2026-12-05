@@ -25,7 +25,8 @@ const Header: React.FC<HeaderProps> = ({
 }) => {
   const isNotifActive = notificationStatus === 'granted' && notificationsEnabled;
   const isNotifDenied = notificationStatus === 'denied';
-  const showNotifDot = notificationStatus === 'default';
+  const isNotifDisabled = isNotifDenied || !notificationsEnabled;
+  const showNotifDot = notificationStatus === 'default' && notificationsEnabled;
 
   return (
     <header className="bg-white border-b border-gray-100">
@@ -70,7 +71,7 @@ const Header: React.FC<HeaderProps> = ({
                 className={`relative p-1.5 sm:p-2 rounded-full border transition-all active:scale-95 cursor-pointer ${
                   isNotifActive
                     ? 'text-emerald-600 bg-emerald-50 hover:bg-emerald-100 border-emerald-200/90'
-                    : isNotifDenied
+                    : isNotifDisabled
                       ? 'text-gray-400 bg-gray-50 hover:bg-gray-100 border-gray-200/80'
                       : 'text-gray-600 bg-gray-50 hover:bg-emerald-50 hover:text-emerald-700 border-gray-200/80'
                 }`}
@@ -79,13 +80,15 @@ const Header: React.FC<HeaderProps> = ({
                     ? 'Bildirişlər aktivdir'
                     : isNotifDenied
                       ? 'Bildiriş icazəsi bloklanıb'
-                      : 'Endirim bildirişlərinə icazə ver'
+                      : !notificationsEnabled
+                        ? 'Bildirişlər söndürülüb'
+                        : 'Endirim bildirişlərinə icazə ver'
                 }
                 aria-label="Bildiriş ayarları"
               >
                 {isNotifActive ? (
                   <BellRing className="h-5 w-5" />
-                ) : isNotifDenied || (notificationStatus === 'granted' && !notificationsEnabled) ? (
+                ) : isNotifDisabled ? (
                   <BellOff className="h-5 w-5" />
                 ) : (
                   <Bell className="h-5 w-5" />

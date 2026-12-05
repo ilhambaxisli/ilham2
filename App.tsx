@@ -48,10 +48,13 @@ import {
   dismissNotificationPrompt,
   formatCombinedMarketSummary,
   getNotificationPermissionStatus,
+  hasCompletedFirstNativePrompt,
   isAzerbaijanQuietHours,
   isMarketSelectedForNotifications,
   isNotificationPromptDismissed,
   loadNotificationPreferences,
+  markFirstNativePromptShown,
+  recordStandaloneNotificationLaunch,
   registerNotificationServiceWorker,
   requestAppNotificationPermission,
   saveNotificationPreferences,
@@ -308,7 +311,7 @@ const DEFAULT_SUPABASE_URL = "https://rnqdjdxokcpfwsqkzrfu.supabase.co";
 const DEFAULT_SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJucWRqZHhva2NwZndzcWt6cmZ1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjQwODY0NDAsImV4cCI6MjA3OTY2MjQ0MH0.d1PsO4oMCU2SWDdey5yjVmVzet2uXwKbgbEkQJ9CJFM";
 
 const CartLoading = () => (
-  <div className="fixed inset-0 z-[200] flex flex-col items-center justify-center bg-white/95 backdrop-blur-sm animate-[fadeIn_0.15s_ease-out]">
+  <div className="fixed inset-0 z-[200] flex flex-col items-center justify-center bg-white">
     <div className="mb-4 sm:mb-6 relative">
       <div className="absolute inset-0 bg-green-100 rounded-full blur-xl opacity-50 animate-pulse"></div>
       <ShoppingCart className="w-14 h-14 sm:w-16 sm:h-16 text-green-600 animate-spin" strokeWidth={1.5} />
@@ -584,7 +587,20 @@ const CATEGORY_TAG_COLORS = [
 ];
 
 const App: React.FC = () => {
-  const [isLoading, setIsLoading] = useState(true);
+  const initialCachedMarkets = useMemo<MarketData[] | null>(() => {
+    try {
+      const saved = localStorage.getItem('marketData_v2');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return migrateMarketData(parsed);
+        }
+      }
+    } catch (e) {}
+    return null;
+  }, []);
+
+  const [isLoading, setIsLoading] = useState(() => initialCachedMarkets === null);
   const [supabaseConfig, setSupabaseConfig] = useState<SupabaseConfig | null>(() => {
     try {
       const saved = localStorage.getItem('supabaseConfig');
@@ -599,18 +615,7 @@ const App: React.FC = () => {
   });
   const [hasCloudMarketsArrived, setHasCloudMarketsArrived] = useState(() => !isCloudConnected);
 
-  const [markets, setMarkets] = useState<MarketData[]>(() => {
-    try {
-      const saved = localStorage.getItem('marketData_v2');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return migrateMarketData(parsed);
-        }
-      }
-    } catch (e) {}
-    return INITIAL_MARKETS;
-  });
+  const [markets, setMarkets] = useState<MarketData[]>(() => initialCachedMarkets ?? INITIAL_MARKETS);
   const [favorites, setFavorites] = useState<FavoriteItem[]>(() => {
     try {
       const saved = localStorage.getItem('endirim_favorites');
@@ -693,25 +698,59 @@ const App: React.FC = () => {
         saveNotificationPreferences(updatedPrefs);
       }
       setNotifPrefs(updatedPrefs);
+      markFirstNativePromptShown();
       dismissNotificationPrompt();
       void syncDeviceWebPushSubscription(updatedPrefs, isStandaloneRef.current);
     } else if (nextStatus === 'denied') {
+      markFirstNativePromptShown();
       dismissNotificationPrompt();
     }
     return nextStatus;
   }, [customMarketOrder]);
 
   useEffect(() => {
-    if (!isStandalone || isLoading || notifPermission !== 'default' || isNotificationPromptDismissed()) {
+    if (!isStandalone || isLoading) return;
+    recordStandaloneNotificationLaunch();
+  }, [isStandalone, isLoading]);
+
+  useEffect(() => {
+    if (!isStandalone || isLoading) return;
+    recordStandaloneNotificationLaunch();
+    if (notifPermission !== 'default' || !notifPrefs.enabled || isNotificationPromptDismissed()) {
       return;
     }
     if (hasAutoRequestedStandaloneNotifRef.current) return;
+
+    // After the initial launch prompt has already been shown, remind every 5 launches using our friendly suggestion modal instead of auto-firing the native browser prompt
+    if (hasCompletedFirstNativePrompt()) {
+      const modalTimer = window.setTimeout(() => {
+        if (
+          !hasAutoRequestedStandaloneNotifRef.current &&
+          getNotificationPermissionStatus() === 'default' &&
+          notifPrefsRef.current.enabled &&
+          !isNotificationPromptDismissed()
+        ) {
+          hasAutoRequestedStandaloneNotifRef.current = true;
+          dismissNotificationPrompt();
+          setIsNotifModalOpen(true);
+        }
+      }, 360);
+
+      return () => {
+        window.clearTimeout(modalTimer);
+      };
+    }
 
     let cancelled = false;
     let detachGestureListener: (() => void) | null = null;
 
     const triggerNativePrompt = async (fromGesture: boolean) => {
-      if (cancelled || getNotificationPermissionStatus() !== 'default' || isNotificationPromptDismissed()) {
+      if (
+        cancelled ||
+        getNotificationPermissionStatus() !== 'default' ||
+        !notifPrefsRef.current.enabled ||
+        isNotificationPromptDismissed()
+      ) {
         return;
       }
       const startedAt = Date.now();
@@ -720,10 +759,12 @@ const App: React.FC = () => {
       const elapsed = Date.now() - startedAt;
 
       if (status === 'granted') {
+        markFirstNativePromptShown();
         dismissNotificationPrompt();
       } else if (status === 'default') {
-        if (fromGesture && elapsed >= 350) {
-          // Native dialog was shown on user tap and closed/dismissed by the user
+        if (elapsed >= 350) {
+          // Native dialog was shown on first launch and dismissed by user; future 5-launch reminders will show our suggestion modal
+          markFirstNativePromptShown();
           dismissNotificationPrompt();
         } else if (!fromGesture) {
           // Browser requires a user gesture (click/touchend/keydown) to show native notification prompt
@@ -758,6 +799,7 @@ const App: React.FC = () => {
         !cancelled &&
         !hasAutoRequestedStandaloneNotifRef.current &&
         getNotificationPermissionStatus() === 'default' &&
+        notifPrefsRef.current.enabled &&
         !isNotificationPromptDismissed()
       ) {
         hasAutoRequestedStandaloneNotifRef.current = true;
@@ -771,7 +813,7 @@ const App: React.FC = () => {
       detachGestureListener?.();
       detachGestureListener = null;
     };
-  }, [isStandalone, isLoading, notifPermission, handleRequestNotificationPermission]);
+  }, [isStandalone, isLoading, notifPermission, notifPrefs.enabled, handleRequestNotificationPermission]);
 
   useEffect(() => {
     if (isInstalled) {
@@ -3302,7 +3344,10 @@ const App: React.FC = () => {
   });
   const effectiveHydratedDeferredIds: Record<string, true> =
     hydratedDeferredState.key === searchRevealKey ? hydratedDeferredState.ids : {};
-  const pendingHydrationAnchorRef = useRef<{ marketId: string; beforeTop: number } | null>(null);
+  const pendingHydrationAnchorRef = useRef<{
+    sections: Array<{ marketId: string; beforeHeight: number; aboveViewportAnchor: boolean }>;
+    supportsOverflowAnchor: boolean;
+  } | null>(null);
 
   const [searchRevealState, setSearchRevealState] = useState<{ key: string; limit: number }>({
     key: '',
@@ -3651,7 +3696,7 @@ const App: React.FC = () => {
       window.scrollY + sec.getBoundingClientRect().top - headerBottom + (compactHeader ? compactHeader.offsetHeight : 0)
     );
 
-    programmaticSearchScrollUntilRef.current = Date.now() + 380;
+    programmaticSearchScrollUntilRef.current = Date.now() + 120;
     window.scrollTo({ top: targetTop, behavior: 'auto' });
     originLandingScrollYRef.current = window.scrollY;
     lastSearchScrollSampleRef.current = { y: window.scrollY, t: performance.now() };
@@ -3663,18 +3708,23 @@ const App: React.FC = () => {
     setActiveSearchMarketId(targetMarket.id);
   }, [isSearchResultsViewportMode, searchFloorMarketIdx, filteredMarketData, searchRevealKey, stickyHeaderHeight]);
 
-  // Compensate scroll synchronously when a deferred market above hydrates into full ProductCards (0px jump)
+  // Compensate scroll only as a fallback when CSS overflow-anchor is unsupported (e.g. Safari)
   useLayoutEffect(() => {
     const anchor = pendingHydrationAnchorRef.current;
     if (!anchor) return;
     pendingHydrationAnchorRef.current = null;
 
-    const anchorEl = document.querySelector<HTMLElement>(`[data-search-market-section="${anchor.marketId}"]`);
-    if (anchorEl) {
-      const afterTop = anchorEl.getBoundingClientRect().top;
-      const delta = afterTop - anchor.beforeTop;
-      if (Math.abs(delta) > 0.5) {
-        window.scrollTo({ top: Math.max(0, window.scrollY + delta), behavior: 'auto' });
+    if (!anchor.supportsOverflowAnchor) {
+      let deltaH = 0;
+      for (const secInfo of anchor.sections) {
+        if (!secInfo.aboveViewportAnchor) continue;
+        const el = document.querySelector<HTMLElement>(`[data-search-market-section="${secInfo.marketId}"]`);
+        if (el) {
+          deltaH += el.getBoundingClientRect().height - secInfo.beforeHeight;
+        }
+      }
+      if (Math.abs(deltaH) > 2) {
+        window.scrollTo({ top: Math.max(0, window.scrollY + deltaH), behavior: 'auto' });
       }
     }
     lastSearchScrollSampleRef.current = { y: window.scrollY, t: performance.now() };
@@ -3697,19 +3747,25 @@ const App: React.FC = () => {
 
     const hydrateBatch = (marketIdsToHydrate: string[]) => {
       if (marketIdsToHydrate.length === 0) return;
-      const lowestIdx = Math.min(...marketIdsToHydrate.map(id => deferredIndices.get(id) ?? searchFloorMarketIdx));
-      const anchorMarket =
-        filteredMarketData[Math.max(lowestIdx + 1, searchFloorMarketIdx)] ||
-        filteredMarketData[lowestIdx + 1];
-      const anchorEl = anchorMarket
-        ? listEl.querySelector<HTMLElement>(`[data-search-market-section="${anchorMarket.id}"]`)
-        : null;
-      if (anchorEl && anchorMarket) {
-        pendingHydrationAnchorRef.current = {
-          marketId: anchorMarket.id,
-          beforeTop: anchorEl.getBoundingClientRect().top,
-        };
+      const supportsOverflowAnchor =
+        typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('overflow-anchor', 'auto');
+      const sections: Array<{ marketId: string; beforeHeight: number; aboveViewportAnchor: boolean }> = [];
+      const viewportThreshold = window.innerHeight * 0.4;
+      for (const id of marketIdsToHydrate) {
+        const secEl = listEl.querySelector<HTMLElement>(`[data-search-market-section="${id}"]`);
+        if (secEl) {
+          const rect = secEl.getBoundingClientRect();
+          sections.push({
+            marketId: id,
+            beforeHeight: rect.height,
+            aboveViewportAnchor: rect.top < viewportThreshold,
+          });
+        }
       }
+      pendingHydrationAnchorRef.current = {
+        sections,
+        supportsOverflowAnchor,
+      };
       setHydratedDeferredState(prev => {
         const nextIds = prev.key === searchRevealKey ? { ...prev.ids } : {};
         let changed = false;
@@ -3738,7 +3794,7 @@ const App: React.FC = () => {
           hydrateBatch(toHydrate);
         }
       },
-      { rootMargin: '360px 0px' }
+      { rootMargin: '600px 0px' }
     );
 
     deferredIndices.forEach((_, mId) => {
@@ -4071,10 +4127,10 @@ const App: React.FC = () => {
         const vyPxPerSec = (dy / dtMs) * 1000;
         lastSearchScrollSampleRef.current = { y: currY, t: now };
 
-        if (searchFloorMarketIdx > 0 && currY < originLandingScrollYRef.current - 4) {
+        if (searchFloorMarketIdx > 0 && currY < originLandingScrollYRef.current - 2) {
           setUpwardHydrateEnabled(prev => (prev ? prev : true));
         }
-        if (originAutoAlignRef.current && Math.abs(currY - originLandingScrollYRef.current) > 120) {
+        if (originAutoAlignRef.current && Math.abs(currY - originLandingScrollYRef.current) > 8) {
           originAutoAlignRef.current = false;
         }
 
@@ -4961,11 +5017,13 @@ const App: React.FC = () => {
     activeMarketFilteredProducts.length
   ]);
 
+  if (isLoading) {
+    return <CartLoading />;
+  }
+
   return (
     <>
-      {isLoading && <CartLoading />}
-
-      <div className={`min-h-screen pb-36 sm:pb-40 bg-white font-sans flex flex-col transition-opacity duration-200 ${isLoading ? 'opacity-0 pointer-events-none overflow-hidden h-screen' : 'opacity-100'}`}>
+      <div className="min-h-screen pb-36 sm:pb-40 bg-white font-sans flex flex-col opacity-100">
         {/* --- UNIFIED STICKY HEADER & MARKET SWITCHER --- */}
         <div ref={stickyHeaderRef} className="sticky top-0 z-50 bg-white shadow-xs">
           <Header 
@@ -5850,69 +5908,84 @@ const App: React.FC = () => {
                                     </div>
                                   )
                                 ) : (
-                                    <div
-                                      ref={searchListScrollRef}
-                                      data-search-list-scroll="true"
-                                      onTouchStart={(e) => {
-                                        const t = e.touches[0];
-                                        if (!t) return;
-                                        searchSwipeStartRef.current = { x: t.clientX, y: t.clientY, time: Date.now() };
-                                      }}
-                                      onTouchEnd={(e) => {
-                                        const start = searchSwipeStartRef.current;
-                                        searchSwipeStartRef.current = null;
-                                        if (!start || filteredMarketData.length <= 1) return;
-                                        const t = e.changedTouches[0];
-                                        if (!t) return;
-                                        const dx = t.clientX - start.x;
-                                        const dy = t.clientY - start.y;
-                                        const dt = Date.now() - start.time;
-                                        if (Math.abs(dx) >= 60 && Math.abs(dx) > Math.abs(dy) * 1.8 && dt < 550) {
-                                          if (dx < 0 && effectiveActiveIdx < filteredMarketData.length - 1) {
-                                            scrollToSearchMarketIndex(effectiveActiveIdx + 1);
-                                          } else if (dx > 0 && effectiveActiveIdx > 0) {
-                                            scrollToSearchMarketIndex(effectiveActiveIdx - 1);
+                                      <div
+                                        ref={searchListScrollRef}
+                                        data-search-list-scroll="true"
+                                        onTouchStart={(e) => {
+                                          programmaticSearchScrollUntilRef.current = 0;
+                                          const t = e.touches[0];
+                                          if (!t) return;
+                                          searchSwipeStartRef.current = { x: t.clientX, y: t.clientY, time: Date.now() };
+                                        }}
+                                        onTouchMove={(e) => {
+                                          const start = searchSwipeStartRef.current;
+                                          const t = e.touches[0];
+                                          if (start && t && searchFloorMarketIdx > 0 && !upwardHydrateEnabled && t.clientY - start.y > 4 && window.scrollY <= originLandingScrollYRef.current + 40) {
+                                            originAutoAlignRef.current = false;
+                                            setUpwardHydrateEnabled(true);
                                           }
-                                        }
-                                      }}
-                                      onWheel={(e) => {
-                                        if (filteredMarketData.length <= 1) return;
-                                        const now = Date.now();
-                                        if (now < searchWheelCooldownRef.current) return;
-                                        if (Math.abs(e.deltaX) > 28 && Math.abs(e.deltaX) > Math.abs(e.deltaY) * 1.6) {
-                                          searchWheelCooldownRef.current = now + 380;
-                                          if (e.deltaX > 0 && effectiveActiveIdx < filteredMarketData.length - 1) {
-                                            scrollToSearchMarketIndex(effectiveActiveIdx + 1);
-                                          } else if (e.deltaX < 0 && effectiveActiveIdx > 0) {
-                                            scrollToSearchMarketIndex(effectiveActiveIdx - 1);
+                                        }}
+                                        onTouchEnd={(e) => {
+                                          const start = searchSwipeStartRef.current;
+                                          searchSwipeStartRef.current = null;
+                                          if (!start || filteredMarketData.length <= 1) return;
+                                          const t = e.changedTouches[0];
+                                          if (!t) return;
+                                          const dx = t.clientX - start.x;
+                                          const dy = t.clientY - start.y;
+                                          const dt = Date.now() - start.time;
+                                          if (Math.abs(dx) >= 60 && Math.abs(dx) > Math.abs(dy) * 1.8 && dt < 550) {
+                                            if (dx < 0 && effectiveActiveIdx < filteredMarketData.length - 1) {
+                                              scrollToSearchMarketIndex(effectiveActiveIdx + 1);
+                                            } else if (dx > 0 && effectiveActiveIdx > 0) {
+                                              scrollToSearchMarketIndex(effectiveActiveIdx - 1);
+                                            }
                                           }
-                                        }
-                                      }}
-                                      className="relative [overflow-anchor:none]"
-                                    >
-                                    {(() => {
-                                      let remainingBudget = effectiveSearchRevealLimit;
-                                      return filteredMarketData.map((market, idx) => {
-                                        const isAboveOrigin = idx < searchFloorMarketIdx;
-                                        let marketLimit: number | undefined;
-                                        if (!isAboveOrigin) {
-                                          if (remainingBudget <= 0) return null;
-                                          marketLimit = Math.min(market.filteredProducts.length, remainingBudget);
-                                          remainingBudget -= marketLimit;
-                                        }
-                                        const marketEndDate = market.catalogs?.[0]?.endDate;
-                                        return (
-                                          <SearchMarketResultCard
-                                            key={`search-unified-${market.id}`}
-                                            market={market}
-                                            filteredProducts={market.filteredProducts}
-                                            productViewMode={productViewMode}
-                                            isAdmin={isAdmin}
-                                            isFavorite={isFavorite}
-                                            onToggleFavorite={toggleFavorite}
-                                            headerMode="compact-name"
-                                            maxProductsToShow={marketLimit}
-                                            deferProducts={isAboveOrigin && !effectiveHydratedDeferredIds[market.id]}
+                                        }}
+                                        onWheel={(e) => {
+                                          programmaticSearchScrollUntilRef.current = 0;
+                                          if (searchFloorMarketIdx > 0 && !upwardHydrateEnabled && e.deltaY < 0 && window.scrollY <= originLandingScrollYRef.current + 40) {
+                                            originAutoAlignRef.current = false;
+                                            setUpwardHydrateEnabled(true);
+                                          }
+                                          if (filteredMarketData.length <= 1) return;
+                                          const now = Date.now();
+                                          if (now < searchWheelCooldownRef.current) return;
+                                          if (Math.abs(e.deltaX) > 28 && Math.abs(e.deltaX) > Math.abs(e.deltaY) * 1.6) {
+                                            searchWheelCooldownRef.current = now + 380;
+                                            if (e.deltaX > 0 && effectiveActiveIdx < filteredMarketData.length - 1) {
+                                              scrollToSearchMarketIndex(effectiveActiveIdx + 1);
+                                            } else if (e.deltaX < 0 && effectiveActiveIdx > 0) {
+                                              scrollToSearchMarketIndex(effectiveActiveIdx - 1);
+                                            }
+                                          }
+                                        }}
+                                        className="relative"
+                                      >
+                                      {(() => {
+                                        let remainingBudget = effectiveSearchRevealLimit;
+                                        return filteredMarketData.map((market, idx) => {
+                                          const isAboveOrigin = idx < searchFloorMarketIdx;
+                                          let marketLimit: number | undefined;
+                                          if (!isAboveOrigin) {
+                                            if (remainingBudget <= 0) return null;
+                                            marketLimit = Math.min(market.filteredProducts.length, remainingBudget);
+                                            remainingBudget -= marketLimit;
+                                          }
+                                          const marketEndDate = market.catalogs?.[0]?.endDate;
+                                          return (
+                                            <SearchMarketResultCard
+                                              key={`search-unified-${market.id}`}
+                                              market={market}
+                                              filteredProducts={market.filteredProducts}
+                                              productViewMode={productViewMode}
+                                              isAdmin={isAdmin}
+                                              isFavorite={isFavorite}
+                                              onToggleFavorite={toggleFavorite}
+                                              headerMode="compact-name"
+                                              maxProductsToShow={marketLimit}
+                                              deferProducts={isAboveOrigin && !effectiveHydratedDeferredIds[market.id]}
+                                              disableCardAnimation={isAboveOrigin}
                                             onProductClick={(product) => {
                                               if ((searchQuery || debouncedSearchQuery).trim().length >= 2) {
                                                 recordRecentSearch(searchQuery || debouncedSearchQuery, true);
@@ -5974,38 +6047,32 @@ const App: React.FC = () => {
                       <div className="w-full space-y-4 sm:space-y-6 animate-[fadeIn_0.25s_ease-out]">
                         {/* Empty sample product card frames shown if opening is delayed before cloud products arrive */}
                         {sampleFeaturedProducts.length === 0 && isCloudConnected && !hasCloudMarketsArrived && (
-                          <div className="space-y-2 sm:space-y-2.5" aria-hidden="true">
-                            {[0, 1].map((rowIdx) => (
-                              <div key={`sample-skeleton-row-${rowIdx}`} className="flex gap-2 sm:gap-2.5 overflow-hidden py-0.5 px-0.5">
-                                {Array.from({ length: 6 }).map((_, cardIdx) => (
+                          <div className="flex gap-1.5 sm:gap-3.5 md:gap-4 overflow-hidden py-0.5 px-0.5" aria-hidden="true">
+                            {Array.from({ length: 6 }).map((_, cardIdx) => (
+                              <div
+                                key={`sample-skeleton-card-${cardIdx}`}
+                                className="w-[calc((100%-12px)/3)] sm:w-[calc((100%-28px)/3)] md:w-[calc((100%-48px)/4)] lg:w-[calc((100%-64px)/5)] shrink-0"
+                              >
+                                <div className="relative flex flex-col h-full pt-5 sm:pt-5.5">
                                   <div
-                                    key={`sample-skeleton-card-${rowIdx}-${cardIdx}`}
-                                    className="w-[calc((100%-8px)/1.85)] sm:w-[calc((100%-16px)/2.5)] md:w-[calc((100%-24px)/3.5)] lg:w-[calc((100%-36px)/4.4)] shrink-0 h-[110px] sm:h-[124px] md:h-[134px] lg:h-[138px]"
-                                  >
-                                    <div className="relative flex flex-col h-full pt-3.5 sm:pt-4">
-                                      <div
-                                        className="absolute top-0 left-0 z-0 bg-gray-200/80 px-2 pt-[3px] rounded-t-lg sm:rounded-t-xl w-20 animate-pulse"
-                                        style={{ height: '34px' }}
-                                      />
-                                      <div className="bg-white rounded-xl sm:rounded-2xl overflow-hidden flex flex-row p-1.5 sm:p-2 items-center gap-2 h-full relative z-10 shadow-2xs border border-gray-200/80">
-                                        <div className="w-[78px] h-[78px] min-[380px]:w-[84px] min-[380px]:h-[84px] sm:w-[92px] sm:h-[92px] md:w-[96px] md:h-[96px] lg:w-[100px] lg:h-[100px] rounded-lg bg-gray-100 animate-pulse shrink-0" />
-                                        <div className="flex-1 min-w-0 flex flex-col justify-between h-full py-1 gap-1.5">
-                                          <div className="space-y-1.5">
-                                            <div className="h-3 bg-gray-100 rounded-md w-11/12 animate-pulse" />
-                                            <div className="h-3 bg-gray-100 rounded-md w-3/5 animate-pulse" />
-                                          </div>
-                                          <div className="h-4 bg-emerald-50 rounded-md w-14 animate-pulse" />
-                                        </div>
-                                      </div>
+                                    className="absolute top-0 left-0 z-0 bg-gray-200/80 px-2.5 sm:px-3 pt-1 rounded-t-lg sm:rounded-t-xl w-16 animate-pulse"
+                                    style={{ height: '44px' }}
+                                  />
+                                  <div className="bg-white rounded-xl sm:rounded-2xl overflow-hidden flex flex-col h-full relative z-10 shadow-2xs border border-gray-200/80">
+                                    <div className="aspect-[6/5] w-full bg-gray-100 animate-pulse" />
+                                    <div className="px-1.5 pt-1 pb-1.5 sm:px-2 sm:pt-1.5 sm:pb-2 space-y-1.5">
+                                      <div className="h-3 bg-gray-100 rounded w-11/12 animate-pulse" />
+                                      <div className="h-3 bg-gray-100 rounded w-3/5 animate-pulse" />
+                                      <div className="h-4 bg-emerald-50 rounded w-14 mt-1 animate-pulse" />
                                     </div>
                                   </div>
-                                ))}
+                                </div>
                               </div>
                             ))}
                           </div>
                         )}
 
-                        {/* Two independent horizontally scrollable rows of wide horizontal featured cards */}
+                        {/* Single horizontally scrollable row of 3-col sized featured product cards + ads */}
                         {sampleFeaturedProducts.length > 0 && (() => {
                           type MarqueeRowItem =
                             | { type: 'product'; product: DiscountProduct; market: MarketData }
@@ -6014,9 +6081,6 @@ const App: React.FC = () => {
                           const activeCarouselAds = featuredAds.filter(
                             (a) => a.isVisible && ((a.htmlContent || '').trim() || (a.imageUrl || '').trim() || (a.title || '').trim())
                           );
-
-                          const topProducts = sampleFeaturedProducts.filter((_, i) => i % 2 === 0);
-                          const bottomProducts = sampleFeaturedProducts.filter((_, i) => i % 2 === 1);
 
                           const emptyPlaceholderAd: BannerData = {
                             id: 'placeholder-ad',
@@ -6035,15 +6099,10 @@ const App: React.FC = () => {
                             ad,
                           }));
 
-                          const topBanners: MarqueeBannerSlot[] =
+                          const rowBanners: MarqueeBannerSlot[] =
                             allPromoSlots.length === 0
                               ? [{ kind: 'ad', ad: emptyPlaceholderAd, isPlaceholder: true }]
-                              : allPromoSlots.filter((_, i) => i % 2 === 0);
-
-                          const bottomBanners: MarqueeBannerSlot[] =
-                            allPromoSlots.length > 1
-                              ? allPromoSlots.filter((_, i) => i % 2 === 1)
-                              : [];
+                              : allPromoSlots;
 
                           // Strictly interleave: Product, Banner, Product, Banner... (never two banners back-to-back)
                           const interleaveProductsAndAds = (
@@ -6070,18 +6129,14 @@ const App: React.FC = () => {
                             return merged;
                           };
 
-                          const topRowItems = interleaveProductsAndAds(topProducts, topBanners);
-                          const bottomRowItems = interleaveProductsAndAds(bottomProducts, bottomBanners);
+                          const singleRowItems = interleaveProductsAndAds(sampleFeaturedProducts, rowBanners);
 
                           const sampleRows = [
-                            { key: 'top', items: topRowItems, ref: featuredCarouselTopRef },
-                            ...(bottomRowItems.length > 0
-                              ? [{ key: 'bottom', items: bottomRowItems, ref: featuredCarouselBottomRef }]
-                              : [])
+                            { key: 'top', items: singleRowItems, ref: featuredCarouselTopRef },
                           ];
 
                           return (
-                            <div className="space-y-2 sm:space-y-2.5">
+                            <div>
                               {sampleRows.map((row) => {
                                 const rowKey = row.key as 'top' | 'bottom';
                                 return (
@@ -6147,7 +6202,7 @@ const App: React.FC = () => {
                                         marqueePauseUntilRef.current[rowKey] = performance.now() + 2600;
                                       }
                                     }}
-                                    className="flex gap-2 sm:gap-2.5 overflow-x-auto scrollbar-hide py-0.5 px-0.5"
+                                    className="flex items-stretch gap-1.5 sm:gap-3.5 md:gap-4 overflow-x-auto scrollbar-hide py-0.5 px-0.5"
                                   >
                                     {row.items.map((item, idx) => {
                                       if (item.type === 'ad') {
@@ -6213,18 +6268,18 @@ const App: React.FC = () => {
                                         return (
                                           <div
                                             key={`sample-hero-${row.key}-ad-${currentAd.id}-${idx}`}
-                                            className="w-[calc((100%-8px)/1.85)] sm:w-[calc((100%-16px)/2.5)] md:w-[calc((100%-24px)/3.5)] lg:w-[calc((100%-36px)/4.4)] shrink-0 h-[110px] sm:h-[124px] md:h-[134px] lg:h-[138px]"
+                                            className="w-[calc((100%-12px)/3)] sm:w-[calc((100%-28px)/3)] md:w-[calc((100%-48px)/4)] lg:w-[calc((100%-64px)/5)] shrink-0"
                                           >
                                             <div
                                               style={{ WebkitUserSelect: 'none', WebkitTouchCallout: 'none' }}
-                                              className="relative flex flex-col h-full select-none pt-3.5 sm:pt-4 group/adcard"
+                                              className="relative flex flex-col h-full select-none pt-5 sm:pt-5.5 group/adcard"
                                             >
                                               <div
-                                                className="absolute top-0 left-0 z-0 bg-amber-500 text-white px-2 pt-[3px] rounded-t-lg sm:rounded-t-xl flex items-start justify-center pointer-events-none select-none max-w-[88%] shadow-xs"
-                                                style={{ height: '34px', backgroundColor: '#f59e0b' }}
+                                                className="absolute top-0 left-0 z-0 bg-amber-500 text-white px-2.5 sm:px-3 pt-1 rounded-t-lg sm:rounded-t-xl flex items-start justify-center pointer-events-none select-none max-w-[88%] shadow-xs"
+                                                style={{ height: '44px', backgroundColor: '#f59e0b' }}
                                                 title="Reklam"
                                               >
-                                                <span className="text-[9px] sm:text-[10.5px] font-black tracking-tight whitespace-nowrap leading-none">
+                                                <span className="text-[11px] sm:text-xs font-black tracking-tight whitespace-nowrap leading-none">
                                                   Reklam
                                                 </span>
                                               </div>
@@ -6283,7 +6338,7 @@ const App: React.FC = () => {
                                       return (
                                         <div
                                           key={`sample-hero-${row.key}-${market.id}-${idx}`}
-                                          className="w-[calc((100%-8px)/1.85)] sm:w-[calc((100%-16px)/2.5)] md:w-[calc((100%-24px)/3.5)] lg:w-[calc((100%-36px)/4.4)] shrink-0 h-[110px] sm:h-[124px] md:h-[134px] lg:h-[138px]"
+                                          className="w-[calc((100%-12px)/3)] sm:w-[calc((100%-28px)/3)] md:w-[calc((100%-48px)/4)] lg:w-[calc((100%-64px)/5)] shrink-0"
                                         >
                                           <ProductCard
                                             product={product}
@@ -6294,8 +6349,9 @@ const App: React.FC = () => {
                                             catalogEndDate={market.catalogs?.[0]?.endDate}
                                             hideCountdown={true}
                                             isAdmin={isAdmin}
-                                            variant="mini"
-                                            isListMode={true}
+                                            variant="compact"
+                                            isListMode={false}
+                                            isThreeColMobile={true}
                                             onClick={() => {
                                               if (!isAdmin) {
                                                 const mktCatalogs = market.catalogs || [];
@@ -7239,7 +7295,7 @@ const App: React.FC = () => {
           isOpen={isNotifModalOpen}
           onClose={() => {
             setIsNotifModalOpen(false);
-            if (notifPermission === 'default') {
+            if (notifPermission === 'default' && notifPrefsRef.current.enabled) {
               dismissNotificationPrompt();
             }
           }}

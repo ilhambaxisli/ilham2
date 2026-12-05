@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { ChevronLeft, ChevronRight, Clock } from 'lucide-react';
 import { DiscountProduct, MarketData } from '../types';
-import ProductCard from './ProductCard';
+import ProductCard, { extractQuantityAndCleanName } from './ProductCard';
 import { exportGeneralProductPosterPng } from './OpportunityInstagramModal';
 
 interface SearchMarketResultCardProps {
@@ -21,6 +21,7 @@ interface SearchMarketResultCardProps {
   compactSublabel?: string;
   maxProductsToShow?: number;
   deferProducts?: boolean;
+  disableCardAnimation?: boolean;
 }
 
 const INITIAL_SEARCH_BATCH = 60;
@@ -42,6 +43,7 @@ const SearchMarketResultCard: React.FC<SearchMarketResultCardProps> = ({
   compactSublabel,
   maxProductsToShow,
   deferProducts = false,
+  disableCardAnimation = false,
 }) => {
   const [showAllProducts, setShowAllProducts] = useState<boolean>(false);
   const marketEndDate = market.catalogs?.[0]?.endDate;
@@ -68,7 +70,7 @@ const SearchMarketResultCard: React.FC<SearchMarketResultCardProps> = ({
       <div
         key={`${market.id}-${product.productName}-${keyIdx}`}
         data-search-card-key={`${market.id}::${keyIdx}`}
-        className="animate-[fadeIn_0.26s_ease-out]"
+        className={disableCardAnimation ? undefined : 'animate-[fadeIn_0.26s_ease-out]'}
       >
         <ProductCard
           product={product}
@@ -91,8 +93,89 @@ const SearchMarketResultCard: React.FC<SearchMarketResultCardProps> = ({
     );
   };
 
+  const renderDeferredCard = (product: DiscountProduct, index: number) => {
+    const isThreeCol = productViewMode === 'grid';
+    const hasCheaper = Boolean((product as any)._hasCheaper);
+    const { quantity: quantityBadge } = isThreeCol
+      ? extractQuantityAndCleanName(product.productName || '')
+      : { quantity: null };
+    const hasOldPrice = Boolean(product.oldPrice && product.oldPrice !== '---');
+
+    return (
+      <div
+        key={`defer-${market.id}-${index}`}
+        className="relative flex flex-col h-full select-none"
+        aria-hidden="true"
+      >
+        <div
+          className={`bg-white rounded-xl sm:rounded-2xl overflow-hidden flex flex-col h-full ${
+            hasCheaper ? 'border-[1.5px] border-emerald-200' : 'border border-gray-100'
+          }`}
+        >
+          <div className="aspect-[6/5] w-full bg-gray-100/80" />
+          {isThreeCol ? (
+            <div className="px-1.5 pt-1 pb-1.5 sm:px-2 sm:pt-1.5 sm:pb-2 flex-1 flex flex-col justify-start">
+              <div>
+                <div className="min-h-0 flex items-start">
+                  <div className="font-bold leading-[1.16] text-[12.5px] min-[380px]:text-[13px] sm:text-sm md:text-[15px] min-h-[2.34em] w-full flex flex-col justify-start gap-1 py-0.5">
+                    <div className="h-[0.78em] w-4/5 rounded bg-gray-100" />
+                    <div className="h-[0.78em] w-3/5 rounded bg-gray-100" />
+                  </div>
+                </div>
+              </div>
+              <div className="mt-1 pt-1 border-t border-gray-100 flex flex-col items-stretch gap-0.5">
+                {quantityBadge && (
+                  <div className="text-left leading-none">
+                    <span className="inline-block text-[10.5px] min-[380px]:text-[11px] sm:text-xs font-extrabold tracking-tight leading-none whitespace-nowrap rounded bg-gray-100 text-transparent select-none">
+                      {quantityBadge}
+                    </span>
+                  </div>
+                )}
+                <div className="flex flex-wrap items-baseline gap-x-1 sm:gap-x-1.5 gap-y-0.5 min-w-0">
+                  <span className="inline-block font-black leading-none text-[16.5px] min-[380px]:text-[18px] min-[400px]:text-[19px] sm:text-[22px] shrink-0 whitespace-nowrap rounded bg-gray-100 text-transparent select-none">
+                    {product.newPrice} <span className="text-[0.8em] font-bold">₼</span>
+                  </span>
+                  {hasOldPrice && (
+                    <span className="inline-block leading-none font-semibold text-[10.5px] min-[400px]:text-[11.5px] sm:text-sm shrink-0 whitespace-nowrap rounded bg-gray-100 text-transparent select-none">
+                      {product.oldPrice}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="p-2 sm:p-2.5 flex-1 flex flex-col justify-between">
+              <div>
+                <div className="min-h-[3.2rem] sm:min-h-[3.6rem] flex items-start">
+                  <div className="font-bold leading-[1.18] text-[17px] min-[380px]:text-[18.5px] sm:text-xl md:text-[22px] w-full flex flex-col justify-start gap-1.5 py-0.5">
+                    <div className="h-[0.78em] w-4/5 rounded bg-gray-100" />
+                    <div className="h-[0.78em] w-3/5 rounded bg-gray-100" />
+                  </div>
+                </div>
+              </div>
+              <div className="mt-2 pt-1.5 border-t border-gray-100 flex items-center justify-between gap-1">
+                <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 min-w-0">
+                  <span className="inline-block font-black leading-none text-lg sm:text-xl shrink-0 whitespace-nowrap rounded bg-gray-100 text-transparent select-none">
+                    {product.newPrice} <span className="text-[0.8em] font-bold">₼</span>
+                  </span>
+                  {hasOldPrice && (
+                    <span className="inline-block leading-none font-semibold text-xs sm:text-sm shrink-0 whitespace-nowrap rounded bg-gray-100 text-transparent select-none">
+                      {product.oldPrice}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
   const isHiddenHeader = headerMode === 'hidden';
   const isCompactNameHeader = headerMode === 'compact-name';
+  const hasCollapsedMoreButton =
+    typeof maxProductsToShow !== 'number' && !showAllProducts && filteredProducts.length > INITIAL_SEARCH_BATCH;
 
   return (
     <div
@@ -180,33 +263,28 @@ const SearchMarketResultCard: React.FC<SearchMarketResultCardProps> = ({
       {/* Matching Products */}
       <div className={gridClassName}>
         {deferProducts
-          ? visibleProducts.map((_, index) => (
-              <div
-                key={`defer-${market.id}-${index}`}
-                className="rounded-xl border border-gray-100 bg-white overflow-hidden"
-                aria-hidden="true"
-              >
-                <div className="aspect-[6/5] w-full bg-gray-100/80" />
-                <div className={productViewMode === 'grid' ? 'p-1.5 sm:p-2 space-y-1.5' : 'p-2.5 sm:p-3 space-y-2'}>
-                  <div className="h-3 w-4/5 rounded bg-gray-100" />
-                  <div className="h-3 w-3/5 rounded bg-gray-100" />
-                  <div className="h-4 w-1/2 rounded bg-gray-100 mt-1" />
-                </div>
-              </div>
-            ))
+          ? visibleProducts.map((product, index) => renderDeferredCard(product, index))
           : visibleProducts.map((product, index) => renderCardItem(product, index))}
       </div>
 
-      {!deferProducts && typeof maxProductsToShow !== 'number' && !showAllProducts && filteredProducts.length > INITIAL_SEARCH_BATCH && (
-        <div className="mt-3 flex justify-center">
-          <button
-            type="button"
-            onClick={() => setShowAllProducts(true)}
-            className="px-4 py-1.5 rounded-xl bg-white/90 hover:bg-white border border-gray-200 text-xs font-bold text-gray-700 shadow-2xs cursor-pointer transition-colors"
-          >
-            Hamısını göstər (+{filteredProducts.length - INITIAL_SEARCH_BATCH})
-          </button>
-        </div>
+      {hasCollapsedMoreButton && (
+        deferProducts ? (
+          <div className="mt-3 flex justify-center" aria-hidden="true">
+            <span className="px-4 py-1.5 rounded-xl border border-transparent text-xs font-bold text-transparent select-none">
+              Hamısını göstər (+{filteredProducts.length - INITIAL_SEARCH_BATCH})
+            </span>
+          </div>
+        ) : (
+          <div className="mt-3 flex justify-center">
+            <button
+              type="button"
+              onClick={() => setShowAllProducts(true)}
+              className="px-4 py-1.5 rounded-xl bg-white/90 hover:bg-white border border-gray-200 text-xs font-bold text-gray-700 shadow-2xs cursor-pointer transition-colors"
+            >
+              Hamısını göstər (+{filteredProducts.length - INITIAL_SEARCH_BATCH})
+            </button>
+          </div>
+        )
       )}
     </div>
   );
@@ -221,6 +299,7 @@ export default React.memo(SearchMarketResultCard, (prev, next) => (
   prev.compactSublabel === next.compactSublabel &&
   prev.maxProductsToShow === next.maxProductsToShow &&
   prev.deferProducts === next.deferProducts &&
+  prev.disableCardAnimation === next.disableCardAnimation &&
   prev.hasPrevMarket === next.hasPrevMarket &&
   prev.hasNextMarket === next.hasNextMarket &&
   prev.isFavorite === next.isFavorite &&

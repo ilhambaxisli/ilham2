@@ -5,6 +5,7 @@ import {
   NotificationPreferences,
   isEmbeddedPreviewFrame,
   isMarketSelectedForNotifications,
+  resetNotificationPromptDismissal,
 } from '../utils/notifications';
 
 export interface NotificationMarketOption {
@@ -128,14 +129,14 @@ const NotificationPermissionModal: React.FC<NotificationPermissionModalProps> = 
               className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
                 isGranted && prefs.enabled
                   ? 'bg-emerald-600 text-white border-emerald-700 shadow-xs'
-                  : isDenied
+                  : isDenied || !prefs.enabled
                     ? 'bg-amber-50 text-amber-600 border-amber-200'
                     : 'bg-emerald-50 text-emerald-600 border-emerald-200'
               }`}
             >
               {isGranted && prefs.enabled ? (
                 <BellRing className="w-4 h-4" />
-              ) : isDenied ? (
+              ) : isDenied || !prefs.enabled ? (
                 <BellOff className="w-4 h-4" />
               ) : (
                 <Bell className="w-4 h-4" />
@@ -157,27 +158,75 @@ const NotificationPermissionModal: React.FC<NotificationPermissionModalProps> = 
 
         {permission === 'default' && (
           <div className="p-5 space-y-4">
-            <p className="text-sm text-gray-600 font-medium leading-relaxed">
-              Yeni endirimlər və sabahkı məhsullar əlavə olunanda bildiriş almaq üçün icazə verin.
-            </p>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleEnableClick}
-                disabled={isRequesting}
-                className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-extrabold text-sm shadow-sm transition-all cursor-pointer disabled:opacity-60"
+            <button
+              type="button"
+              onClick={() => {
+                const nextEnabled = !prefs.enabled;
+                onUpdatePrefs({ ...prefs, enabled: nextEnabled, newDiscounts: true });
+                if (nextEnabled) {
+                  resetNotificationPromptDismissal();
+                  void handleEnableClick();
+                }
+              }}
+              className="w-full flex items-center justify-between gap-3 px-4 py-3 rounded-xl border border-gray-200 hover:border-emerald-300 bg-white transition-colors cursor-pointer text-left"
+            >
+              <span className="text-sm font-extrabold text-gray-900">Bildirişləri aktiv et</span>
+              <div
+                className={`w-11 h-6 rounded-full p-0.5 transition-colors shrink-0 ${
+                  prefs.enabled ? 'bg-emerald-600' : 'bg-gray-300'
+                }`}
               >
-                <BellRing className="w-4 h-4" />
-                <span>{isRequesting ? 'Sorğu göndərilir...' : 'İcazə ver'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={onClose}
-                className="py-2.5 px-4 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold text-sm transition-colors cursor-pointer"
-              >
-                Sonra
-              </button>
-            </div>
+                <div
+                  className={`w-5 h-5 rounded-full bg-white shadow-xs transition-transform ${
+                    prefs.enabled ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </div>
+            </button>
+
+            {prefs.enabled ? (
+              <>
+                <div className="space-y-1.5">
+                  <p className="text-base font-black text-gray-900 tracking-tight">
+                    Endirimlərdən anında xəbərin olsun!
+                  </p>
+                  <p className="text-sm text-gray-600 font-medium leading-relaxed">
+                    Yeni endirimlər və sabahkı məhsullar əlavə olunanda dərhal xəbərdar olmaq üçün bildirişlərə icazə ver.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleEnableClick}
+                    disabled={isRequesting}
+                    className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-extrabold text-sm shadow-sm transition-all cursor-pointer disabled:opacity-60"
+                  >
+                    <BellRing className="w-4 h-4" />
+                    <span>{isRequesting ? 'Sorğu göndərilir...' : 'İcazə ver'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="py-2.5 px-4 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold text-sm transition-colors cursor-pointer"
+                  >
+                    Sonra
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <p className="text-sm text-gray-600 font-medium leading-relaxed">
+                  Bildirişlər söndürülüb. İstədiyiniz vaxt buradan yenidən aktiv edə bilərsiniz.
+                </p>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="w-full py-2.5 px-4 rounded-xl bg-gray-900 hover:bg-gray-800 text-white font-bold text-sm transition-colors cursor-pointer"
+                >
+                  Bağla
+                </button>
+              </>
+            )}
           </div>
         )}
 

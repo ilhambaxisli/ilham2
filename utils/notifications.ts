@@ -25,6 +25,16 @@ export interface WebPushSyncResult {
 
 const PREFS_STORAGE_KEY = 'endirim_notification_prefs_v1';
 const PROMPT_DISMISSED_KEY = 'endirim_notification_prompt_dismissed_v1';
+const PROMPT_CADENCE_KEY = 'endirim_notification_prompt_cadence_v1';
+const PROMPT_LAUNCH_INTERVAL = 5;
+
+interface PromptCadenceState {
+  launchCount: number;
+  nextPromptLaunch: number;
+  hasShownFirstNativePrompt: boolean;
+}
+
+let sessionStandaloneLaunchRecorded = false;
 
 const DEFAULT_PREFS: NotificationPreferences = {
   enabled: true,
@@ -132,28 +142,86 @@ export const formatCombinedMarketSummary = (
   return head.join(', ');
 };
 
-export const isNotificationPromptDismissed = (): boolean => {
+const readPromptCadence = (): PromptCadenceState => {
   try {
-    const raw = localStorage.getItem(PROMPT_DISMISSED_KEY);
-    if (!raw) return false;
-    const ts = Number(raw);
-    if (!Number.isFinite(ts) || ts <= 0) return false;
-    return Date.now() - ts < 14 * 24 * 60 * 60 * 1000;
+    const raw = localStorage.getItem(PROMPT_CADENCE_KEY);
+    if (!raw) return { launchCount: 0, nextPromptLaunch: 1, hasShownFirstNativePrompt: false };
+    const parsed = JSON.parse(raw);
+    const launchCount = Number(parsed?.launchCount);
+    const nextPromptLaunch = Number(parsed?.nextPromptLaunch);
+    return {
+      launchCount: Number.isFinite(launchCount) && launchCount >= 0 ? Math.floor(launchCount) : 0,
+      nextPromptLaunch: Number.isFinite(nextPromptLaunch) && nextPromptLaunch >= 1 ? Math.floor(nextPromptLaunch) : 1,
+      hasShownFirstNativePrompt: Boolean(parsed?.hasShownFirstNativePrompt),
+    };
   } catch {
-    return false;
+    return { launchCount: 0, nextPromptLaunch: 1, hasShownFirstNativePrompt: false };
   }
 };
 
-export const dismissNotificationPrompt = (): void => {
+const writePromptCadence = (state: PromptCadenceState): void => {
   try {
-    localStorage.setItem(PROMPT_DISMISSED_KEY, String(Date.now()));
+    localStorage.setItem(PROMPT_CADENCE_KEY, JSON.stringify(state));
+  } catch {
+    // Ignore storage errors
+  }
+};
+
+export const recordStandaloneNotificationLaunch = (): PromptCadenceState => {
+  const current = readPromptCadence();
+  if (sessionStandaloneLaunchRecorded) {
+    return current;
+  }
+  sessionStandaloneLaunchRecorded = true;
+  const next: PromptCadenceState = {
+    launchCount: current.launchCount + 1,
+    nextPromptLaunch: Math.max(1, current.nextPromptLaunch),
+    hasShownFirstNativePrompt: current.hasShownFirstNativePrompt,
+  };
+  writePromptCadence(next);
+  return next;
+};
+
+export const hasCompletedFirstNativePrompt = (): boolean => {
+  return readPromptCadence().hasShownFirstNativePrompt;
+};
+
+export const markFirstNativePromptShown = (): void => {
+  const current = recordStandaloneNotificationLaunch();
+  if (!current.hasShownFirstNativePrompt) {
+    writePromptCadence({
+      ...current,
+      hasShownFirstNativePrompt: true,
+    });
+  }
+};
+
+export const isNotificationPromptDismissed = (): boolean => {
+  if (!loadNotificationPreferences().enabled) return true;
+  const { launchCount, nextPromptLaunch } = readPromptCadence();
+  const effectiveLaunch = launchCount > 0 ? launchCount : 1;
+  return effectiveLaunch < nextPromptLaunch;
+};
+
+export const dismissNotificationPrompt = (): void => {
+  const current = recordStandaloneNotificationLaunch();
+  const launchCount = Math.max(1, current.launchCount);
+  writePromptCadence({
+    launchCount,
+    nextPromptLaunch: launchCount + PROMPT_LAUNCH_INTERVAL,
+    hasShownFirstNativePrompt: true,
+  });
+  try {
+    localStorage.removeItem(PROMPT_DISMISSED_KEY);
   } catch {
     // Ignore storage errors
   }
 };
 
 export const resetNotificationPromptDismissal = (): void => {
+  sessionStandaloneLaunchRecorded = false;
   try {
+    localStorage.removeItem(PROMPT_CADENCE_KEY);
     localStorage.removeItem(PROMPT_DISMISSED_KEY);
   } catch {
     // Ignore storage errors
@@ -238,6 +306,10 @@ export const syncDeviceWebPushSubscription = async (
   const standaloneFlag = isStandaloneOverride ?? isStandaloneDisplayMode();
   if (!standaloneFlag) {
     return { supported: true, subscribed: false, error: 'Yalnız yüklənmiş tətbiq rejimində aktivdir' };
+  }
+  const initialPrefs = prefsOverride ?? loadNotificationPreferences();
+  if (!initialPrefs.enabled) {
+    return { supported: true, subscribed: false, error: 'Bildirişlər istifadəçi tərəfindən söndürülüb' };
   }
 
   try {
@@ -408,6 +480,7 @@ export const sendBrowserNotification = async ({
   icon = '/favicon-192x192.png',
 }: BrowserNotificationPayload): Promise<boolean> => {
   if (getNotificationPermissionStatus() !== 'granted') return false;
+  if (!loadNotificationPreferences().enabled) return false;
   if (isAzerbaijanQuietHours()) return false;
 
   const options: NotificationOptions = {
