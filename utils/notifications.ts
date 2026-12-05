@@ -152,6 +152,14 @@ export const dismissNotificationPrompt = (): void => {
   }
 };
 
+export const resetNotificationPromptDismissal = (): void => {
+  try {
+    localStorage.removeItem(PROMPT_DISMISSED_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+};
+
 export const registerNotificationServiceWorker = async (): Promise<ServiceWorkerRegistration | null> => {
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
     return null;

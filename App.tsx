@@ -722,27 +722,32 @@ const App: React.FC = () => {
       if (status === 'granted') {
         dismissNotificationPrompt();
       } else if (status === 'default') {
-        if (fromGesture || elapsed >= 250) {
-          // Native dialog was shown and dismissed/ignored by the user
+        if (fromGesture && elapsed >= 350) {
+          // Native dialog was shown on user tap and closed/dismissed by the user
           dismissNotificationPrompt();
-        } else {
-          // Browser requires a user gesture to show native notification prompt; trigger on first tap
-          const onFirstTap = (e: Event) => {
+        } else if (!fromGesture) {
+          // Browser requires a user gesture (click/touchend/keydown) to show native notification prompt
+          let triggered = false;
+          const onFirstGesture = (e: Event) => {
+            if (triggered) return;
             const target = e.target as HTMLElement | null;
             if (target?.closest?.('[data-notif-bell="true"]')) {
               detachGestureListener?.();
               detachGestureListener = null;
               return;
             }
+            triggered = true;
             detachGestureListener?.();
             detachGestureListener = null;
             void triggerNativePrompt(true);
           };
-          window.addEventListener('pointerdown', onFirstTap, { once: true, capture: true });
-          window.addEventListener('keydown', onFirstTap, { once: true, capture: true });
+          window.addEventListener('touchend', onFirstGesture, { once: true, capture: true });
+          window.addEventListener('click', onFirstGesture, { once: true, capture: true });
+          window.addEventListener('keydown', onFirstGesture, { once: true, capture: true });
           detachGestureListener = () => {
-            window.removeEventListener('pointerdown', onFirstTap, { capture: true });
-            window.removeEventListener('keydown', onFirstTap, { capture: true });
+            window.removeEventListener('touchend', onFirstGesture, { capture: true });
+            window.removeEventListener('click', onFirstGesture, { capture: true });
+            window.removeEventListener('keydown', onFirstGesture, { capture: true });
           };
         }
       }
@@ -758,7 +763,7 @@ const App: React.FC = () => {
         hasAutoRequestedStandaloneNotifRef.current = true;
         void triggerNativePrompt(false);
       }
-    }, 250);
+    }, 120);
 
     return () => {
       cancelled = true;
@@ -1249,6 +1254,8 @@ const App: React.FC = () => {
         expandedSearchMarkets: { ...expandedSearchMarkets },
         activeSearchMarketId,
         searchRevealLimit: effectiveSearchRevealLimit,
+        searchOriginMarketId: searchOriginMarketIdRef.current,
+        hydratedDeferredIds: { ...effectiveHydratedDeferredIds },
         scrollY: listScrollY
       });
       setSearchQuery('');
@@ -1257,6 +1264,9 @@ const App: React.FC = () => {
       setDebouncedMaxPrice('');
       setIsSearching(false);
     }
+    searchOriginMarketIdRef.current = null;
+    originAutoAlignRef.current = false;
+    pendingHydrationAnchorRef.current = null;
     setViewProduct(null);
     setShowFavorites(false);
     setShowUpcomingView(false);
@@ -1269,6 +1279,8 @@ const App: React.FC = () => {
     expandedSearchMarkets: Record<string, boolean>;
     activeSearchMarketId?: string | null;
     searchRevealLimit?: number;
+    searchOriginMarketId?: string | null;
+    hydratedDeferredIds?: Record<string, true>;
     scrollY: number;
   } | null>(null);
   const skipSearchResetRef = useRef<boolean>(false);
@@ -1283,8 +1295,20 @@ const App: React.FC = () => {
   const handleSearchQueryChange = (q: string) => {
     const wasSearchable = searchQuery.trim().length >= 2;
     const isNowSearchable = q.trim().length >= 2;
+    const originMarketId = activeMarketId;
     if (isNowSearchable && !wasSearchable) {
       captureHomeScrollBeforeLeave();
+      searchOriginMarketIdRef.current = originMarketId || null;
+      originAutoAlignRef.current = Boolean(originMarketId);
+      pendingHydrationAnchorRef.current = null;
+      setUpwardHydrateEnabled(false);
+      setActiveSearchMarketId(originMarketId || null);
+    } else if (!isNowSearchable) {
+      searchOriginMarketIdRef.current = null;
+      originAutoAlignRef.current = false;
+      pendingHydrationAnchorRef.current = null;
+      setUpwardHydrateEnabled(false);
+      setActiveSearchMarketId(null);
     }
     if (isNowSearchable) {
       setShowUpcomingView(false);
@@ -1303,7 +1327,9 @@ const App: React.FC = () => {
       } else {
         setIsSearching(true);
       }
-      if (!wasSearchable) {
+      if (!wasSearchable && !originMarketId) {
+        programmaticSearchScrollUntilRef.current = Date.now() + 380;
+        lastSearchScrollSampleRef.current = { y: 0, t: performance.now() };
         window.scrollTo({ top: 0, behavior: 'auto' });
       }
     } else {
@@ -1315,8 +1341,20 @@ const App: React.FC = () => {
   const handleQuickSearch = (q: string) => {
     const wasSearchable = searchQuery.trim().length >= 2;
     const isNowSearchable = q.trim().length >= 2;
+    const originMarketId = activeMarketId;
     if (isNowSearchable && !wasSearchable) {
       captureHomeScrollBeforeLeave();
+      searchOriginMarketIdRef.current = originMarketId || null;
+      originAutoAlignRef.current = Boolean(originMarketId);
+      pendingHydrationAnchorRef.current = null;
+      setUpwardHydrateEnabled(false);
+      setActiveSearchMarketId(originMarketId || null);
+    } else if (!isNowSearchable) {
+      searchOriginMarketIdRef.current = null;
+      originAutoAlignRef.current = false;
+      pendingHydrationAnchorRef.current = null;
+      setUpwardHydrateEnabled(false);
+      setActiveSearchMarketId(null);
     }
     setSearchQuery(q);
     setDebouncedSearchQuery(isNowSearchable ? q : '');
@@ -1329,7 +1367,9 @@ const App: React.FC = () => {
       setActiveCategoryDropdown(null);
       setIsMarketSwitcherOpen(false);
       if (showFavorites) setShowFavorites(false);
-      if (!wasSearchable) {
+      if (!wasSearchable && !originMarketId) {
+        programmaticSearchScrollUntilRef.current = Date.now() + 380;
+        lastSearchScrollSampleRef.current = { y: 0, t: performance.now() };
         window.scrollTo({ top: 0, behavior: 'auto' });
       }
     }
@@ -2916,6 +2956,10 @@ const App: React.FC = () => {
     setShowFavorites(false);
     setShowUpcomingView(false);
     setIsSearching(false);
+    searchOriginMarketIdRef.current = null;
+    originAutoAlignRef.current = false;
+    pendingHydrationAnchorRef.current = null;
+    setUpwardHydrateEnabled(false);
     setViewProduct(null);
     setOpportunityModalIndex(null);
     setPreviousViewState(null);
@@ -3248,16 +3292,48 @@ const App: React.FC = () => {
   const SEARCH_REVEAL_STEP = 15;
 
   const searchRevealKey = `${debouncedSearchQuery.trim()}|${debouncedMaxPrice.trim()}`;
+  const searchOriginMarketIdRef = useRef<string | null>(null);
+  const originAutoAlignRef = useRef<boolean>(false);
+  const originLandingScrollYRef = useRef<number>(0);
+  const [upwardHydrateEnabled, setUpwardHydrateEnabled] = useState<boolean>(false);
+  const [hydratedDeferredState, setHydratedDeferredState] = useState<{ key: string; ids: Record<string, true> }>({
+    key: '',
+    ids: {}
+  });
+  const effectiveHydratedDeferredIds: Record<string, true> =
+    hydratedDeferredState.key === searchRevealKey ? hydratedDeferredState.ids : {};
+  const pendingHydrationAnchorRef = useRef<{ marketId: string; beforeTop: number } | null>(null);
+
   const [searchRevealState, setSearchRevealState] = useState<{ key: string; limit: number }>({
     key: '',
     limit: INITIAL_SEARCH_REVEAL
   });
   const effectiveSearchRevealLimit =
     searchRevealState.key === searchRevealKey ? searchRevealState.limit : INITIAL_SEARCH_REVEAL;
+
+  const searchFloorMarketIdx = useMemo(() => {
+    if (!isSearchResultsViewportMode || filteredMarketData.length === 0) return 0;
+    const originId = searchOriginMarketIdRef.current;
+    if (originId) {
+      const idx = filteredMarketData.findIndex(m => m.id === originId);
+      if (idx >= 0) return idx;
+    }
+    return 0;
+  }, [isSearchResultsViewportMode, filteredMarketData, searchRevealKey]);
+
   const totalSearchResultsCount = useMemo(
     () => filteredMarketData.reduce((sum, m) => sum + m.filteredProducts.length, 0),
     [filteredMarketData]
   );
+
+  const displayedFromStartCount = useMemo(() => {
+    if (searchFloorMarketIdx <= 0) return totalSearchResultsCount;
+    let sum = 0;
+    for (let i = searchFloorMarketIdx; i < filteredMarketData.length; i++) {
+      sum += filteredMarketData[i].filteredProducts.length;
+    }
+    return sum;
+  }, [filteredMarketData, searchFloorMarketIdx, totalSearchResultsCount]);
 
   const handleChangeProductViewMode = useCallback((nextMode: 'grid' | 'two') => {
     if (nextMode === productViewMode) return;
@@ -3305,10 +3381,10 @@ const App: React.FC = () => {
             }
           } else {
             const bestDomIdx = candidates.indexOf(bestEl);
-            if (bestDomIdx >= 0 && bestDomIdx + 24 > effectiveSearchRevealLimit && effectiveSearchRevealLimit < totalSearchResultsCount) {
+            if (bestDomIdx >= 0 && bestDomIdx + 24 > effectiveSearchRevealLimit && effectiveSearchRevealLimit < displayedFromStartCount) {
               setSearchRevealState({
                 key: searchRevealKey,
-                limit: Math.min(totalSearchResultsCount, bestDomIdx + 24),
+                limit: Math.min(displayedFromStartCount, bestDomIdx + 24),
               });
             }
           }
@@ -3326,7 +3402,7 @@ const App: React.FC = () => {
     activeMarketId,
     stickyHeaderHeight,
     effectiveSearchRevealLimit,
-    totalSearchResultsCount,
+    displayedFromStartCount,
     searchRevealKey,
   ]);
 
@@ -3411,10 +3487,12 @@ const App: React.FC = () => {
   const searchListAnimRef = useRef<Animation | null>(null);
   const searchLoadMoreRef = useRef<HTMLDivElement | null>(null);
   const pendingSearchJumpIdxRef = useRef<number | null>(null);
+  const pendingSearchJumpAnimateRef = useRef<boolean>(true);
   const programmaticSearchScrollUntilRef = useRef<number>(0);
   const searchSlideScrollRafRef = useRef<number | null>(null);
   const searchSwipeStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
   const searchWheelCooldownRef = useRef<number>(0);
+  const lastCenteredChipsSessionRef = useRef<string>('');
 
   const [showScrollToTop, setShowScrollToTop] = useState(false);
 
@@ -3457,23 +3535,39 @@ const App: React.FC = () => {
       return;
     }
     setActiveSearchMarketId(prev => {
+      if (originAutoAlignRef.current && searchFloorMarketIdx > 0) {
+        return filteredMarketData[searchFloorMarketIdx]?.id || filteredMarketData[0].id;
+      }
       if (prev && filteredMarketData.some(m => m.id === prev)) return prev;
-      return filteredMarketData[0].id;
+      return filteredMarketData[searchFloorMarketIdx]?.id || filteredMarketData[0].id;
     });
-  }, [isSearchViewActive, activeMarketId, showFavorites, filteredMarketData]);
+  }, [isSearchViewActive, activeMarketId, showFavorites, filteredMarketData, searchFloorMarketIdx]);
 
-  useEffect(() => {
-    if (!activeSearchMarketId || !searchChipsRowRef.current) return;
+  useLayoutEffect(() => {
+    if (!isSearchResultsViewportMode || filteredMarketData.length === 0 || !searchChipsRowRef.current) {
+      if (!isSearchResultsViewportMode) {
+        lastCenteredChipsSessionRef.current = '';
+      }
+      return;
+    }
+    const targetChipId =
+      (originAutoAlignRef.current ? filteredMarketData[searchFloorMarketIdx]?.id : activeSearchMarketId) ||
+      filteredMarketData[searchFloorMarketIdx]?.id ||
+      filteredMarketData[0]?.id;
+    if (!targetChipId) return;
     const row = searchChipsRowRef.current;
-    const chipEl = row.querySelector<HTMLElement>(`[data-search-chip-id="${activeSearchMarketId}"]`);
+    const chipEl = row.querySelector<HTMLElement>(`[data-search-chip-id="${targetChipId}"]`);
     if (chipEl) {
       const targetLeft = Math.max(0, chipEl.offsetLeft - row.clientWidth / 2 + chipEl.clientWidth / 2);
-      row.scrollTo({ left: targetLeft, behavior: 'smooth' });
+      const isInitialCentering = lastCenteredChipsSessionRef.current !== searchRevealKey;
+      lastCenteredChipsSessionRef.current = searchRevealKey;
+      row.scrollTo({ left: targetLeft, behavior: isInitialCentering ? 'auto' : 'smooth' });
     }
-  }, [activeSearchMarketId, filteredMarketData]);
+  }, [isSearchResultsViewportMode, activeSearchMarketId, searchFloorMarketIdx, filteredMarketData, searchRevealKey]);
 
-  const performSearchMarketScroll = useCallback((idx: number) => {
+  const performSearchMarketScroll = useCallback((idx: number, options?: { animate?: boolean }) => {
     if (idx < 0 || idx >= filteredMarketData.length) return;
+    const shouldAnimate = options?.animate !== false;
     const targetMarket = filteredMarketData[idx];
     const listEl = searchListScrollRef.current;
 
@@ -3504,8 +3598,10 @@ const App: React.FC = () => {
         window.scrollTo({ top: targetTop, behavior: 'auto' });
       }
     }
+    lastSearchScrollSampleRef.current = { y: window.scrollY, t: performance.now() };
 
     if (
+      shouldAnimate &&
       listEl &&
       typeof listEl.animate === 'function' &&
       !window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -3526,38 +3622,205 @@ const App: React.FC = () => {
     setActiveSearchMarketId(targetMarket.id);
   }, [filteredMarketData, stickyHeaderHeight]);
 
-  const scrollToSearchMarketIndex = useCallback((idx: number) => {
+  // Land viewport directly on the origin market's section synchronously before first paint (normal search flow)
+  useLayoutEffect(() => {
+    if (!isSearchResultsViewportMode || filteredMarketData.length === 0) return;
+    if (!originAutoAlignRef.current || skipSearchScrollResetRef.current) return;
+
+    const targetIdx = searchFloorMarketIdx;
+    const targetMarket = filteredMarketData[targetIdx];
+    const listEl = searchListScrollRef.current;
+
+    if (targetIdx <= 0 || !targetMarket || !listEl) {
+      originLandingScrollYRef.current = 0;
+      programmaticSearchScrollUntilRef.current = Date.now() + 320;
+      window.scrollTo({ top: 0, behavior: 'auto' });
+      lastSearchScrollSampleRef.current = { y: 0, t: performance.now() };
+      return;
+    }
+
+    const sec = listEl.querySelector(`[data-search-market-section="${targetMarket.id}"]`) as HTMLElement | null;
+    if (!sec) return;
+
+    const stickyH = stickyHeaderRef.current?.offsetHeight || stickyHeaderHeight;
+    const topBarH = searchTopBarRef.current?.offsetHeight || 0;
+    const headerBottom = stickyH + topBarH;
+    const compactHeader = sec.querySelector('[data-search-compact-header="true"]') as HTMLElement | null;
+    const targetTop = Math.max(
+      0,
+      window.scrollY + sec.getBoundingClientRect().top - headerBottom + (compactHeader ? compactHeader.offsetHeight : 0)
+    );
+
+    programmaticSearchScrollUntilRef.current = Date.now() + 380;
+    window.scrollTo({ top: targetTop, behavior: 'auto' });
+    originLandingScrollYRef.current = window.scrollY;
+    lastSearchScrollSampleRef.current = { y: window.scrollY, t: performance.now() };
+    maxReachedSearchMarketIdxRef.current = targetIdx;
+    for (let i = 0; i <= targetIdx; i++) {
+      const m = filteredMarketData[i];
+      if (m) shownSearchToastMarketIdsRef.current.add(m.id);
+    }
+    setActiveSearchMarketId(targetMarket.id);
+  }, [isSearchResultsViewportMode, searchFloorMarketIdx, filteredMarketData, searchRevealKey, stickyHeaderHeight]);
+
+  // Compensate scroll synchronously when a deferred market above hydrates into full ProductCards (0px jump)
+  useLayoutEffect(() => {
+    const anchor = pendingHydrationAnchorRef.current;
+    if (!anchor) return;
+    pendingHydrationAnchorRef.current = null;
+
+    const anchorEl = document.querySelector<HTMLElement>(`[data-search-market-section="${anchor.marketId}"]`);
+    if (anchorEl) {
+      const afterTop = anchorEl.getBoundingClientRect().top;
+      const delta = afterTop - anchor.beforeTop;
+      if (Math.abs(delta) > 0.5) {
+        window.scrollTo({ top: Math.max(0, window.scrollY + delta), behavior: 'auto' });
+      }
+    }
+    lastSearchScrollSampleRef.current = { y: window.scrollY, t: performance.now() };
+  }, [hydratedDeferredState]);
+
+  // Hydrate deferred markets above origin only after user scrolls upward toward them (zero upfront background downloads)
+  useEffect(() => {
+    if (!isSearchResultsViewportMode || !upwardHydrateEnabled || searchFloorMarketIdx <= 0) return;
+    const listEl = searchListScrollRef.current;
+    if (!listEl) return;
+
+    const deferredIndices = new Map<string, number>();
+    for (let i = 0; i < searchFloorMarketIdx; i++) {
+      const m = filteredMarketData[i];
+      if (m && !effectiveHydratedDeferredIds[m.id]) {
+        deferredIndices.set(m.id, i);
+      }
+    }
+    if (deferredIndices.size === 0) return;
+
+    const hydrateBatch = (marketIdsToHydrate: string[]) => {
+      if (marketIdsToHydrate.length === 0) return;
+      const lowestIdx = Math.min(...marketIdsToHydrate.map(id => deferredIndices.get(id) ?? searchFloorMarketIdx));
+      const anchorMarket =
+        filteredMarketData[Math.max(lowestIdx + 1, searchFloorMarketIdx)] ||
+        filteredMarketData[lowestIdx + 1];
+      const anchorEl = anchorMarket
+        ? listEl.querySelector<HTMLElement>(`[data-search-market-section="${anchorMarket.id}"]`)
+        : null;
+      if (anchorEl && anchorMarket) {
+        pendingHydrationAnchorRef.current = {
+          marketId: anchorMarket.id,
+          beforeTop: anchorEl.getBoundingClientRect().top,
+        };
+      }
+      setHydratedDeferredState(prev => {
+        const nextIds = prev.key === searchRevealKey ? { ...prev.ids } : {};
+        let changed = false;
+        for (const id of marketIdsToHydrate) {
+          if (!nextIds[id]) {
+            nextIds[id] = true;
+            changed = true;
+          }
+        }
+        return changed ? { key: searchRevealKey, ids: nextIds } : prev;
+      });
+    };
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const toHydrate: string[] = [];
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const secId = (entry.target as HTMLElement).getAttribute('data-search-market-section');
+          if (secId && deferredIndices.has(secId)) {
+            toHydrate.push(secId);
+            observer.unobserve(entry.target);
+          }
+        }
+        if (toHydrate.length > 0) {
+          hydrateBatch(toHydrate);
+        }
+      },
+      { rootMargin: '360px 0px' }
+    );
+
+    deferredIndices.forEach((_, mId) => {
+      const el = listEl.querySelector(`[data-search-market-section="${mId}"]`);
+      if (el) observer.observe(el);
+    });
+
+    return () => observer.disconnect();
+  }, [
+    isSearchResultsViewportMode,
+    upwardHydrateEnabled,
+    searchFloorMarketIdx,
+    filteredMarketData,
+    effectiveHydratedDeferredIds,
+    searchRevealKey
+  ]);
+
+  const scrollToSearchMarketIndex = useCallback((idx: number, options?: { animate?: boolean }) => {
     if (idx < 0 || idx >= filteredMarketData.length) return;
+    originAutoAlignRef.current = false;
+    pendingHydrationAnchorRef.current = null;
+    const shouldAnimate = options?.animate !== false;
     const targetMarket = filteredMarketData[idx];
 
+    if (idx < searchFloorMarketIdx) {
+      setUpwardHydrateEnabled(true);
+      if (!effectiveHydratedDeferredIds[targetMarket.id]) {
+        pendingSearchJumpIdxRef.current = idx;
+        pendingSearchJumpAnimateRef.current = shouldAnimate;
+        programmaticSearchScrollUntilRef.current = Date.now() + 360;
+        setHydratedDeferredState(prev => ({
+          key: searchRevealKey,
+          ids: {
+            ...(prev.key === searchRevealKey ? prev.ids : {}),
+            [targetMarket.id]: true
+          }
+        }));
+        setActiveSearchMarketId(targetMarket.id);
+        return;
+      }
+      performSearchMarketScroll(idx, { animate: shouldAnimate });
+      return;
+    }
+
     let neededLimit = 0;
-    for (let i = 0; i < idx; i++) {
+    for (let i = searchFloorMarketIdx; i < idx; i++) {
       neededLimit += filteredMarketData[i].filteredProducts.length;
     }
-    neededLimit += Math.min(SEARCH_REVEAL_STEP, filteredMarketData[idx].filteredProducts.length);
+    neededLimit += Math.min(SEARCH_REVEAL_STEP, targetMarket.filteredProducts.length);
 
     if (neededLimit > effectiveSearchRevealLimit) {
       pendingSearchJumpIdxRef.current = idx;
+      pendingSearchJumpAnimateRef.current = shouldAnimate;
       programmaticSearchScrollUntilRef.current = Date.now() + 360;
       setSearchRevealState({ key: searchRevealKey, limit: neededLimit });
       setActiveSearchMarketId(targetMarket.id);
       return;
     }
 
-    performSearchMarketScroll(idx);
-  }, [filteredMarketData, effectiveSearchRevealLimit, searchRevealKey, performSearchMarketScroll]);
+    performSearchMarketScroll(idx, { animate: shouldAnimate });
+  }, [
+    filteredMarketData,
+    searchFloorMarketIdx,
+    effectiveHydratedDeferredIds,
+    effectiveSearchRevealLimit,
+    searchRevealKey,
+    performSearchMarketScroll
+  ]);
 
   useLayoutEffect(() => {
     const pendingIdx = pendingSearchJumpIdxRef.current;
     if (pendingIdx === null) return;
     pendingSearchJumpIdxRef.current = null;
-    performSearchMarketScroll(pendingIdx);
-  }, [effectiveSearchRevealLimit, filteredMarketData, performSearchMarketScroll]);
+    const shouldAnimate = pendingSearchJumpAnimateRef.current;
+    pendingSearchJumpAnimateRef.current = true;
+    performSearchMarketScroll(pendingIdx, { animate: shouldAnimate });
+  }, [hydratedDeferredState, effectiveSearchRevealLimit, filteredMarketData, performSearchMarketScroll]);
 
   // Progressive initial reveal (lightweight small batches so search opens instantly without CPU spike)
   useEffect(() => {
-    if (!isSearchResultsViewportMode || totalSearchResultsCount === 0) return;
-    const autoTarget = Math.min(totalSearchResultsCount, AUTO_SEARCH_REVEAL_TARGET);
+    if (!isSearchResultsViewportMode || displayedFromStartCount === 0) return;
+    const autoTarget = Math.min(displayedFromStartCount, AUTO_SEARCH_REVEAL_TARGET);
     if (effectiveSearchRevealLimit >= autoTarget) return;
 
     const timer = window.setTimeout(() => {
@@ -3572,14 +3835,14 @@ const App: React.FC = () => {
     }, 95);
 
     return () => window.clearTimeout(timer);
-  }, [isSearchResultsViewportMode, searchRevealKey, effectiveSearchRevealLimit, totalSearchResultsCount]);
+  }, [isSearchResultsViewportMode, searchRevealKey, effectiveSearchRevealLimit, displayedFromStartCount]);
 
   // Progressive bottom-scroll reveal triggered by the spinning-cart sentinel beneath the products
   useEffect(() => {
-    if (!isSearchResultsViewportMode || totalSearchResultsCount === 0) return;
-    const autoTarget = Math.min(totalSearchResultsCount, AUTO_SEARCH_REVEAL_TARGET);
+    if (!isSearchResultsViewportMode || displayedFromStartCount === 0) return;
+    const autoTarget = Math.min(displayedFromStartCount, AUTO_SEARCH_REVEAL_TARGET);
     if (effectiveSearchRevealLimit < autoTarget) return;
-    if (effectiveSearchRevealLimit >= totalSearchResultsCount) return;
+    if (effectiveSearchRevealLimit >= displayedFromStartCount) return;
 
     const sentinel = searchLoadMoreRef.current;
     if (!sentinel) return;
@@ -3591,10 +3854,10 @@ const App: React.FC = () => {
         loadTimer = null;
         setSearchRevealState(prev => {
           const current = prev.key === searchRevealKey ? prev.limit : INITIAL_SEARCH_REVEAL;
-          if (current >= totalSearchResultsCount) return prev;
+          if (current >= displayedFromStartCount) return prev;
           return {
             key: searchRevealKey,
-            limit: Math.min(totalSearchResultsCount, current + SEARCH_REVEAL_STEP)
+            limit: Math.min(displayedFromStartCount, current + SEARCH_REVEAL_STEP)
           };
         });
       }, 110);
@@ -3614,7 +3877,7 @@ const App: React.FC = () => {
       observer.disconnect();
       if (loadTimer !== null) window.clearTimeout(loadTimer);
     };
-  }, [isSearchResultsViewportMode, searchRevealKey, effectiveSearchRevealLimit, totalSearchResultsCount]);
+  }, [isSearchResultsViewportMode, searchRevealKey, effectiveSearchRevealLimit, displayedFromStartCount]);
 
   // Reset market transition toast session when search query/filter changes or search view closes
   useEffect(() => {
@@ -3647,10 +3910,11 @@ const App: React.FC = () => {
       searchToastHideTimerRef.current = null;
     }
     setSearchMarketToast(null);
-    maxReachedSearchMarketIdxRef.current = 0;
+    maxReachedSearchMarketIdxRef.current = searchFloorMarketIdx;
     shownSearchToastMarketIdsRef.current.clear();
-    if (filteredMarketData[0]) {
-      shownSearchToastMarketIdsRef.current.add(filteredMarketData[0].id);
+    for (let i = 0; i <= searchFloorMarketIdx; i++) {
+      const m = filteredMarketData[i];
+      if (m) shownSearchToastMarketIdsRef.current.add(m.id);
     }
     lastSearchScrollSampleRef.current = { y: window.scrollY, t: performance.now() };
   }, [isSearchResultsViewportMode, isSearchViewActive, searchRevealKey]);
@@ -3675,12 +3939,16 @@ const App: React.FC = () => {
     if (!isSearchResultsViewportMode || filteredMarketData.length === 0) return;
 
     const resolveVisibleMarketId = (): string | null => {
+      const fallbackTopMarketId =
+        originAutoAlignRef.current && searchFloorMarketIdx > 0
+          ? (filteredMarketData[searchFloorMarketIdx]?.id || filteredMarketData[0]?.id || null)
+          : (filteredMarketData[0]?.id || null);
       const topPos = window.scrollY;
       if (topPos <= 10) {
-        return filteredMarketData[0]?.id || null;
+        return fallbackTopMarketId;
       }
       const listEl = searchListScrollRef.current;
-      if (!listEl) return filteredMarketData[0]?.id || null;
+      if (!listEl) return fallbackTopMarketId;
       const headerBottom = searchTopBarRef.current?.getBoundingClientRect().bottom ?? stickyHeaderHeight;
       const viewportBottom = window.innerHeight;
       const sections = Array.from(listEl.querySelectorAll('[data-search-market-section]')) as HTMLElement[];
@@ -3709,8 +3977,8 @@ const App: React.FC = () => {
         }
       }
 
-      // Fallback when scrolled past the final market's images or sections have no image boxes
-      let fallbackId = filteredMarketData[0]?.id || null;
+      // Fallback when scrolled past the final market's images or deferred skeleton sections
+      let fallbackId = fallbackTopMarketId;
       for (const sec of sections) {
         const compactHeader = sec.querySelector('[data-search-compact-header="true"]') as HTMLElement | null;
         const triggerTop = sec.getBoundingClientRect().top + (compactHeader ? compactHeader.offsetHeight : 0) - 24;
@@ -3803,6 +4071,13 @@ const App: React.FC = () => {
         const vyPxPerSec = (dy / dtMs) * 1000;
         lastSearchScrollSampleRef.current = { y: currY, t: now };
 
+        if (searchFloorMarketIdx > 0 && currY < originLandingScrollYRef.current - 4) {
+          setUpwardHydrateEnabled(prev => (prev ? prev : true));
+        }
+        if (originAutoAlignRef.current && Math.abs(currY - originLandingScrollYRef.current) > 120) {
+          originAutoAlignRef.current = false;
+        }
+
         const currentId = resolveVisibleMarketId();
         if (currentId) {
           setActiveSearchMarketId(prev => (prev === currentId ? prev : currentId));
@@ -3841,15 +4116,17 @@ const App: React.FC = () => {
       }
       clearPendingToastTimer();
     };
-  }, [isSearchResultsViewportMode, filteredMarketData, stickyHeaderHeight]);
+  }, [isSearchResultsViewportMode, filteredMarketData, searchFloorMarketIdx, stickyHeaderHeight]);
 
-  // Reset vertical scroll position whenever search query changes
+  // Reset vertical scroll position whenever search query changes (unless auto-aligning to origin market)
   useEffect(() => {
     if (skipSearchScrollResetRef.current) {
       skipSearchScrollResetRef.current = false;
       return;
     }
-    if (isSearchResultsViewportMode) {
+    if (isSearchResultsViewportMode && !originAutoAlignRef.current) {
+      programmaticSearchScrollUntilRef.current = Date.now() + 380;
+      lastSearchScrollSampleRef.current = { y: 0, t: performance.now() };
       window.scrollTo({ top: 0, behavior: 'auto' });
     }
   }, [debouncedSearchQuery, debouncedMaxPrice]);
@@ -4044,6 +4321,8 @@ const App: React.FC = () => {
     skipSearchResetRef.current = true;
     skipSearchScrollResetRef.current = true;
     skipToastSessionResetOnReturnRef.current = true;
+    originAutoAlignRef.current = false;
+    searchOriginMarketIdRef.current = saved.searchOriginMarketId || null;
     setSearchReturnState(null);
     setActiveMarketId(null);
     setSelectedCategoryFilter(null);
@@ -4057,6 +4336,11 @@ const App: React.FC = () => {
     setExpandedSearchMarkets(saved.expandedSearchMarkets || {});
     setActiveSearchMarketId(saved.activeSearchMarketId || null);
     const savedKey = `${(saved.searchQuery || '').trim()}|${(saved.maxPrice || '').trim()}`;
+    setHydratedDeferredState({
+      key: savedKey,
+      ids: saved.hydratedDeferredIds || {}
+    });
+    setUpwardHydrateEnabled(Boolean(saved.searchOriginMarketId));
     setSearchRevealState({
       key: savedKey,
       limit: saved.searchRevealLimit || AUTO_SEARCH_REVEAL_TARGET
@@ -5390,12 +5674,13 @@ const App: React.FC = () => {
                     <div>
                         {/* Sabit Top Bar: Geri düyməsi, Görünüş seçimi və bərabər hizalı Market tabları */}
                         {(() => {
-                          const effectiveActiveIdx = Math.max(
-                            0,
-                            activeSearchMarketId
-                              ? filteredMarketData.findIndex(m => m.id === activeSearchMarketId)
-                              : 0
-                          );
+                          const matchedActiveIdx = activeSearchMarketId
+                            ? filteredMarketData.findIndex(m => m.id === activeSearchMarketId)
+                            : -1;
+                          const effectiveActiveIdx =
+                            matchedActiveIdx >= 0
+                              ? matchedActiveIdx
+                              : Math.min(searchFloorMarketIdx, Math.max(0, filteredMarketData.length - 1));
                           const effectiveActiveId = filteredMarketData[effectiveActiveIdx]?.id;
 
                           return (
@@ -5413,6 +5698,10 @@ const App: React.FC = () => {
                                         <button
                                           type="button"
                                           onClick={() => {
+                                            searchOriginMarketIdRef.current = null;
+                                            originAutoAlignRef.current = false;
+                                            pendingHydrationAnchorRef.current = null;
+                                            setUpwardHydrateEnabled(false);
                                             setSearchQuery('');
                                             setDebouncedSearchQuery('');
                                             setIsSearching(false);
@@ -5604,9 +5893,13 @@ const App: React.FC = () => {
                                     {(() => {
                                       let remainingBudget = effectiveSearchRevealLimit;
                                       return filteredMarketData.map((market, idx) => {
-                                        if (remainingBudget <= 0) return null;
-                                        const marketLimit = Math.min(market.filteredProducts.length, remainingBudget);
-                                        remainingBudget -= marketLimit;
+                                        const isAboveOrigin = idx < searchFloorMarketIdx;
+                                        let marketLimit: number | undefined;
+                                        if (!isAboveOrigin) {
+                                          if (remainingBudget <= 0) return null;
+                                          marketLimit = Math.min(market.filteredProducts.length, remainingBudget);
+                                          remainingBudget -= marketLimit;
+                                        }
                                         const marketEndDate = market.catalogs?.[0]?.endDate;
                                         return (
                                           <SearchMarketResultCard
@@ -5619,6 +5912,7 @@ const App: React.FC = () => {
                                             onToggleFavorite={toggleFavorite}
                                             headerMode="compact-name"
                                             maxProductsToShow={marketLimit}
+                                            deferProducts={isAboveOrigin && !effectiveHydratedDeferredIds[market.id]}
                                             onProductClick={(product) => {
                                               if ((searchQuery || debouncedSearchQuery).trim().length >= 2) {
                                                 recordRecentSearch(searchQuery || debouncedSearchQuery, true);
@@ -5652,7 +5946,7 @@ const App: React.FC = () => {
                                       });
                                     })()}
 
-                                    {effectiveSearchRevealLimit < totalSearchResultsCount && (
+                                    {effectiveSearchRevealLimit < displayedFromStartCount && (
                                       <div
                                         ref={searchLoadMoreRef}
                                         className="flex flex-col items-center justify-center py-6 sm:py-8 select-none"

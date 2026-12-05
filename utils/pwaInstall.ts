@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { registerNotificationServiceWorker } from './notifications';
+import {
+  registerNotificationServiceWorker,
+  resetNotificationPromptDismissal,
+} from './notifications';
 
 export interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -95,6 +98,7 @@ export function usePWAInstall() {
       setIsInstalled(true);
       setDeferredPrompt(null);
       dismissInstallPrompt();
+      resetNotificationPromptDismissal();
     };
 
     const mediaQuery = window.matchMedia('(display-mode: standalone)');
@@ -134,6 +138,7 @@ export function usePWAInstall() {
         setIsInstalled(true);
         setDeferredPrompt(null);
         dismissInstallPrompt();
+        resetNotificationPromptDismissal();
         return 'accepted';
       }
       return 'dismissed';

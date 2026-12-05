@@ -20,6 +20,7 @@ interface SearchMarketResultCardProps {
   headerMode?: 'full' | 'hidden' | 'compact-name';
   compactSublabel?: string;
   maxProductsToShow?: number;
+  deferProducts?: boolean;
 }
 
 const INITIAL_SEARCH_BATCH = 60;
@@ -40,6 +41,7 @@ const SearchMarketResultCard: React.FC<SearchMarketResultCardProps> = ({
   headerMode = 'full',
   compactSublabel,
   maxProductsToShow,
+  deferProducts = false,
 }) => {
   const [showAllProducts, setShowAllProducts] = useState<boolean>(false);
   const marketEndDate = market.catalogs?.[0]?.endDate;
@@ -177,10 +179,25 @@ const SearchMarketResultCard: React.FC<SearchMarketResultCardProps> = ({
 
       {/* Matching Products */}
       <div className={gridClassName}>
-        {visibleProducts.map((product, index) => renderCardItem(product, index))}
+        {deferProducts
+          ? visibleProducts.map((_, index) => (
+              <div
+                key={`defer-${market.id}-${index}`}
+                className="rounded-xl border border-gray-100 bg-white overflow-hidden"
+                aria-hidden="true"
+              >
+                <div className="aspect-[6/5] w-full bg-gray-100/80" />
+                <div className={productViewMode === 'grid' ? 'p-1.5 sm:p-2 space-y-1.5' : 'p-2.5 sm:p-3 space-y-2'}>
+                  <div className="h-3 w-4/5 rounded bg-gray-100" />
+                  <div className="h-3 w-3/5 rounded bg-gray-100" />
+                  <div className="h-4 w-1/2 rounded bg-gray-100 mt-1" />
+                </div>
+              </div>
+            ))
+          : visibleProducts.map((product, index) => renderCardItem(product, index))}
       </div>
 
-      {typeof maxProductsToShow !== 'number' && !showAllProducts && filteredProducts.length > INITIAL_SEARCH_BATCH && (
+      {!deferProducts && typeof maxProductsToShow !== 'number' && !showAllProducts && filteredProducts.length > INITIAL_SEARCH_BATCH && (
         <div className="mt-3 flex justify-center">
           <button
             type="button"
@@ -203,6 +220,7 @@ export default React.memo(SearchMarketResultCard, (prev, next) => (
   prev.headerMode === next.headerMode &&
   prev.compactSublabel === next.compactSublabel &&
   prev.maxProductsToShow === next.maxProductsToShow &&
+  prev.deferProducts === next.deferProducts &&
   prev.hasPrevMarket === next.hasPrevMarket &&
   prev.hasNextMarket === next.hasNextMarket &&
   prev.isFavorite === next.isFavorite &&

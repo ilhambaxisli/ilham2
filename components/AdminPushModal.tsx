@@ -34,6 +34,11 @@ const QUICK_TEMPLATES = [
     title: 'Həftənin Ən Ucuz Qiymətləri!',
     body: 'Seçilmiş məhsullarda böyük endirimlər başladı. Fürsəti qaçırmayın!',
   },
+  {
+    label: 'Sınaq (Yeni endirimlər)',
+    title: 'endirim.net',
+    body: 'Yeni endirimlər gəldi!',
+  },
 ];
 
 const AdminPushModal: React.FC<AdminPushModalProps> = ({
