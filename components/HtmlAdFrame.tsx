@@ -1,4 +1,5 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ShoppingCart } from 'lucide-react';
 
 interface HtmlAdFrameProps {
   html: string;
@@ -42,20 +43,38 @@ const HtmlAdFrame: React.FC<HtmlAdFrameProps> = ({
   interactive = false,
 }) => {
   const srcDoc = useMemo(() => buildSandboxedSrcDoc(html), [html]);
+  const [isFrameLoading, setIsFrameLoading] = useState(true);
+
+  useEffect(() => {
+    setIsFrameLoading(true);
+    const safety = window.setTimeout(() => setIsFrameLoading(false), 3000);
+    return () => window.clearTimeout(safety);
+  }, [srcDoc]);
 
   if (!srcDoc) return null;
 
   return (
-    <iframe
-      title={title}
-      srcDoc={srcDoc}
-      sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
-      scrolling="no"
-      referrerPolicy="no-referrer"
-      className={`w-full h-full border-0 block bg-transparent ${
-        interactive ? 'pointer-events-auto' : 'pointer-events-none select-none'
-      } ${className}`}
-    />
+    <div className="relative flex-1 self-stretch w-full h-full overflow-hidden">
+      {isFrameLoading && (
+        <div className="absolute inset-0 z-[4] flex items-center justify-center bg-gray-50/95 pointer-events-none">
+          <div className="relative flex items-center justify-center">
+            <div className="absolute inset-0 bg-green-100 rounded-full blur-md opacity-70 animate-pulse" />
+            <ShoppingCart className="relative w-6 h-6 sm:w-7 sm:h-7 text-green-600 animate-spin" strokeWidth={1.7} />
+          </div>
+        </div>
+      )}
+      <iframe
+        title={title}
+        srcDoc={srcDoc}
+        sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
+        scrolling="no"
+        referrerPolicy="no-referrer"
+        onLoad={() => setIsFrameLoading(false)}
+        className={`w-full h-full border-0 block bg-transparent transition-opacity duration-200 ${
+          isFrameLoading ? 'opacity-0' : 'opacity-100'
+        } ${interactive ? 'pointer-events-auto' : 'pointer-events-none select-none'} ${className}`}
+      />
+    </div>
   );
 };
 

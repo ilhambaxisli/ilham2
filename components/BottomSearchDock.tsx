@@ -9,6 +9,7 @@ interface BottomSearchDockProps {
   onShowFavoritesChange: (active: boolean) => void;
   favoritesCount: number;
   openSearchTrigger?: number;
+  blurOnClear?: boolean;
 }
 
 const BottomSearchDock: React.FC<BottomSearchDockProps> = ({
@@ -18,7 +19,8 @@ const BottomSearchDock: React.FC<BottomSearchDockProps> = ({
   showFavorites,
   onShowFavoritesChange,
   favoritesCount,
-  openSearchTrigger = 0
+  openSearchTrigger = 0,
+  blurOnClear = false
 }) => {
   const inputRef = useRef<HTMLInputElement | null>(null);
 
@@ -113,7 +115,11 @@ const BottomSearchDock: React.FC<BottomSearchDockProps> = ({
                 type="button"
                 onClick={() => {
                   onSearchChange('');
-                  inputRef.current?.focus();
+                  if (blurOnClear) {
+                    inputRef.current?.blur();
+                  } else {
+                    inputRef.current?.focus();
+                  }
                 }}
                 className="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-400 hover:text-gray-700 transition-colors cursor-pointer"
                 title="Axtarışı təmizlə"

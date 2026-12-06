@@ -6,39 +6,111 @@ let supabase: SupabaseClient | null = null;
 let activeSupabaseUrl = '';
 let activeSupabaseKey = '';
 
+const isTransientFetchError = (err: unknown): boolean => {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+  if (!err) return false;
+  const msg =
+    typeof err === 'string'
+      ? err
+      : `${(err as any)?.message || ''} ${(err as any)?.details || ''}`;
+  const lower = msg.toLowerCase();
+  return (
+    lower.includes('failed to fetch') ||
+    lower.includes('networkerror') ||
+    lower.includes('network request failed') ||
+    lower.includes('load failed') ||
+    lower.includes('aborted')
+  );
+};
+
 export const initializeSupabase = (config: SupabaseConfig) => {
   try {
     if (!config.supabaseUrl || !config.supabaseKey) return false;
-    activeSupabaseUrl = config.supabaseUrl.trim().replace(/\/+$/, '');
-    activeSupabaseKey = config.supabaseKey.trim();
+    const nextUrl = config.supabaseUrl.trim().replace(/\/+$/, '');
+    const nextKey = config.supabaseKey.trim();
+    if (supabase && activeSupabaseUrl === nextUrl && activeSupabaseKey === nextKey) {
+      return true;
+    }
+    activeSupabaseUrl = nextUrl;
+    activeSupabaseKey = nextKey;
     supabase = createClient(activeSupabaseUrl, activeSupabaseKey);
     return true;
   } catch (error) {
-    console.error("Supabase initialization error:", error);
+    console.warn("Supabase initialization warning:", error);
     return false;
   }
 };
 
 export const isSupabaseInitialized = () => !!supabase;
 
+export const getActiveSupabaseEndpointConfig = (): { url: string; key: string } | null => {
+  if (!activeSupabaseUrl || !activeSupabaseKey) return null;
+  return { url: activeSupabaseUrl, key: activeSupabaseKey };
+};
+
 // --- Markets ---
 
 export const subscribeToMarkets = (callback: (markets: MarketData[]) => void) => {
   if (!supabase) return () => {};
 
-  // Initial Fetch
-  supabase
-    .from('app_settings')
-    .select('data')
-    .eq('id', 'markets')
-    .single()
-    .then(({ data, error }) => {
+  let disposed = false;
+  let retryTimer: number | null = null;
+  let retryAttempt = 0;
+  let hasDeliveredSnapshot = false;
+
+  const fetchInitial = async () => {
+    if (disposed || !supabase) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+    try {
+      const { data, error } = await supabase
+        .from('app_settings')
+        .select('data')
+        .eq('id', 'markets')
+        .single();
+
+      if (disposed) return;
+
       if (!error && Array.isArray(data?.data)) {
+        hasDeliveredSnapshot = true;
         callback(data.data as MarketData[]);
-      } else if (error) {
-        console.error("Error fetching markets from Supabase:", error);
+        return;
       }
-    });
+
+      if (error) {
+        if (isTransientFetchError(error) && retryAttempt < 2) {
+          retryAttempt += 1;
+          retryTimer = window.setTimeout(() => {
+            void fetchInitial();
+          }, retryAttempt === 1 ? 600 : 1800);
+          return;
+        }
+        console.warn("Markets sync delayed:", error?.message || error);
+      }
+    } catch (err) {
+      if (disposed) return;
+      if (isTransientFetchError(err) && retryAttempt < 2) {
+        retryAttempt += 1;
+        retryTimer = window.setTimeout(() => {
+          void fetchInitial();
+        }, retryAttempt === 1 ? 600 : 1800);
+        return;
+      }
+      console.warn("Markets sync delayed:", err);
+    }
+  };
+
+  void fetchInitial();
+
+  const handleOnline = () => {
+    if (!disposed && !hasDeliveredSnapshot) {
+      retryAttempt = 0;
+      void fetchInitial();
+    }
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('online', handleOnline);
+  }
 
   // Realtime Subscription
   const channel = supabase
@@ -49,6 +121,7 @@ export const subscribeToMarkets = (callback: (markets: MarketData[]) => void) =>
       (payload) => {
         const nextData = (payload.new as any)?.data;
         if (Array.isArray(nextData)) {
+          hasDeliveredSnapshot = true;
           callback(nextData as MarketData[]);
         }
       }
@@ -56,25 +129,39 @@ export const subscribeToMarkets = (callback: (markets: MarketData[]) => void) =>
     .subscribe();
 
   return () => {
+    disposed = true;
+    if (retryTimer !== null) {
+      window.clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', handleOnline);
+    }
     supabase?.removeChannel(channel);
   };
 };
 
 export const fetchLatestMarkets = async (): Promise<MarketData[] | null> => {
   if (!supabase) return null;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
 
-  const { data, error } = await supabase
-    .from('app_settings')
-    .select('data')
-    .eq('id', 'markets')
-    .single();
+  try {
+    const { data, error } = await supabase
+      .from('app_settings')
+      .select('data')
+      .eq('id', 'markets')
+      .single();
 
-  if (error || !Array.isArray(data?.data)) {
-    console.error("Error fetching latest markets from Supabase:", error);
+    if (error || !Array.isArray(data?.data)) {
+      console.warn("Unable to fetch latest markets from Supabase:", error?.message || error);
+      return null;
+    }
+
+    return data.data as MarketData[];
+  } catch (err) {
+    console.warn("Unable to fetch latest markets from Supabase:", err);
     return null;
   }
-
-  return data.data as MarketData[];
 };
 
 export const saveMarkets = async (markets: MarketData[]): Promise<boolean> => {
@@ -166,7 +253,13 @@ export const subscribeToBanners = (
 ) => {
   if (!supabase) return () => {};
 
+  let disposed = false;
+  let retryTimer: number | null = null;
+  let retryAttempt = 0;
+  let hasDeliveredSnapshot = false;
+
   const emit = (payloadData: StoredAdsPayload | null | undefined) => {
+    hasDeliveredSnapshot = true;
     const { featuredAds, swipeAds, upcomingCampaigns, hasUpcomingField } = extractAdsFromPayload(payloadData);
     const empty: BannerData = { id: 'empty', imageUrl: '', htmlContent: '', title: '', link: '', isVisible: false, fitMode: 'cover' };
     callback(
@@ -179,17 +272,52 @@ export const subscribeToBanners = (
     );
   };
 
-  // Initial Fetch
-  supabase
-    .from('app_settings')
-    .select('data')
-    .eq('id', 'banners')
-    .single()
-    .then(({ data, error }) => {
+  const fetchInitialBanners = async () => {
+    if (disposed || !supabase) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+    try {
+      const { data, error } = await supabase
+        .from('app_settings')
+        .select('data')
+        .eq('id', 'banners')
+        .single();
+
+      if (disposed) return;
+
       if (!error && data?.data) {
         emit(data.data as StoredAdsPayload);
+        return;
       }
-    });
+
+      if (error && isTransientFetchError(error) && retryAttempt < 2) {
+        retryAttempt += 1;
+        retryTimer = window.setTimeout(() => {
+          void fetchInitialBanners();
+        }, retryAttempt === 1 ? 650 : 1900);
+      }
+    } catch (err) {
+      if (disposed) return;
+      if (isTransientFetchError(err) && retryAttempt < 2) {
+        retryAttempt += 1;
+        retryTimer = window.setTimeout(() => {
+          void fetchInitialBanners();
+        }, retryAttempt === 1 ? 650 : 1900);
+      }
+    }
+  };
+
+  void fetchInitialBanners();
+
+  const handleOnline = () => {
+    if (!disposed && !hasDeliveredSnapshot) {
+      retryAttempt = 0;
+      void fetchInitialBanners();
+    }
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('online', handleOnline);
+  }
 
   // Realtime Subscription
   const channel = supabase
@@ -206,6 +334,14 @@ export const subscribeToBanners = (
     .subscribe();
 
   return () => {
+    disposed = true;
+    if (retryTimer !== null) {
+      window.clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', handleOnline);
+    }
     supabase?.removeChannel(channel);
   };
 };

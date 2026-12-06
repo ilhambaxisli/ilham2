@@ -43,6 +43,7 @@ interface ProductCardProps {
   isRowOnMobile?: boolean;
   isListMode?: boolean;
   isThreeColMobile?: boolean;
+  eagerImage?: boolean;
   onExportInstagram?: () => void | Promise<void>;
 }
 
@@ -511,6 +512,7 @@ const ProductCard: React.FC<ProductCardProps> = ({
   isRowOnMobile = false,
   isListMode = false,
   isThreeColMobile = false,
+  eagerImage = false,
   onExportInstagram
 }) => {
   const [imageError, setImageError] = useState(false);
@@ -734,7 +736,7 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
                   setImageError(true);
                 }
               }}
-              loading={isMini ? 'eager' : 'lazy'}
+              loading={isMini || eagerImage ? 'eager' : 'lazy'}
               decoding="async"
             />
           ) : (
@@ -965,14 +967,23 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
         
         {/* Price Row (in 3-col mode, plain black gramaj sits on top-left directly above the side-by-side prices) */}
         <div className={`${isMiniRow ? 'mt-1 pt-1' : isThreeColMobile ? 'mt-1 pt-1' : isMini ? 'mt-1.5 sm:mt-2 pt-1.5' : 'mt-2 pt-1.5'} border-t border-gray-100 flex ${isThreeColMobile ? 'flex-col items-stretch gap-0.5' : 'items-center justify-between gap-1'}`}>
-          {isThreeColMobile && quantityBadge && (
-            <div className="text-left leading-none">
-              <span
-                className="text-[10.5px] min-[380px]:text-[11px] sm:text-xs font-extrabold text-black tracking-tight leading-none whitespace-nowrap select-none"
-                title={`Miqdar / Çəki: ${quantityBadge}`}
-              >
-                {quantityBadge}
-              </span>
+          {isThreeColMobile && (
+            <div className="text-left leading-none flex items-center">
+              {quantityBadge ? (
+                <span
+                  className="inline-block text-[10.5px] min-[380px]:text-[11px] sm:text-xs font-extrabold text-black tracking-tight leading-none whitespace-nowrap select-none"
+                  title={`Miqdar / Çəki: ${quantityBadge}`}
+                >
+                  {quantityBadge}
+                </span>
+              ) : (
+                <span
+                  aria-hidden="true"
+                  className="inline-block text-[10.5px] min-[380px]:text-[11px] sm:text-xs font-extrabold tracking-tight leading-none opacity-0 select-none pointer-events-none"
+                >
+                  &nbsp;
+                </span>
+              )}
             </div>
           )}
           {/* Left: Prices */}

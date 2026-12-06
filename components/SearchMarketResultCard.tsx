@@ -124,13 +124,17 @@ const SearchMarketResultCard: React.FC<SearchMarketResultCardProps> = ({
                 </div>
               </div>
               <div className="mt-1 pt-1 border-t border-gray-100 flex flex-col items-stretch gap-0.5">
-                {quantityBadge && (
-                  <div className="text-left leading-none">
+                <div className="text-left leading-none flex items-center">
+                  {quantityBadge ? (
                     <span className="inline-block text-[10.5px] min-[380px]:text-[11px] sm:text-xs font-extrabold tracking-tight leading-none whitespace-nowrap rounded bg-gray-100 text-transparent select-none">
                       {quantityBadge}
                     </span>
-                  </div>
-                )}
+                  ) : (
+                    <span className="inline-block text-[10.5px] min-[380px]:text-[11px] sm:text-xs font-extrabold tracking-tight leading-none text-transparent select-none">
+                      &nbsp;
+                    </span>
+                  )}
+                </div>
                 <div className="flex flex-wrap items-baseline gap-x-1 sm:gap-x-1.5 gap-y-0.5 min-w-0">
                   <span className="inline-block font-black leading-none text-[16.5px] min-[380px]:text-[18px] min-[400px]:text-[19px] sm:text-[22px] shrink-0 whitespace-nowrap rounded bg-gray-100 text-transparent select-none">
                     {product.newPrice} <span className="text-[0.8em] font-bold">₼</span>

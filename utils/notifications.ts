@@ -1,5 +1,6 @@
 import {
   fetchVapidPublicKey,
+  getActiveSupabaseEndpointConfig,
   isSupabaseInitialized,
   removePushSubscription,
   savePushSubscription,
@@ -45,6 +46,27 @@ const DEFAULT_PREFS: NotificationPreferences = {
 };
 
 let swRegistrationPromise: Promise<ServiceWorkerRegistration | null> | null = null;
+let inFlightPushSyncPromise: Promise<WebPushSyncResult> | null = null;
+const PUSH_META_CACHE = 'endirim-push-meta-v1';
+
+const writeSwPushMetaCache = async (meta: Record<string, unknown> | null): Promise<void> => {
+  if (typeof caches === 'undefined') return;
+  try {
+    const cache = await caches.open(PUSH_META_CACHE);
+    if (!meta) {
+      await cache.delete('/__push_meta');
+      return;
+    }
+    await cache.put(
+      '/__push_meta',
+      new Response(JSON.stringify(meta), {
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+  } catch {
+    // Ignore cache storage errors
+  }
+};
 
 export const isNotificationSupported = (): boolean => {
   return typeof window !== 'undefined' && 'Notification' in window;
@@ -237,15 +259,27 @@ export const registerNotificationServiceWorker = async (): Promise<ServiceWorker
       .register('/sw.js', { scope: '/' })
       .then(async (reg) => {
         try {
-          await navigator.serviceWorker.ready;
+          const readyReg = await navigator.serviceWorker.ready;
+          return readyReg || reg;
         } catch {
-          // Ignore ready race
+          return reg;
         }
-        return reg;
       })
-      .catch(() => null);
+      .catch(() => {
+        swRegistrationPromise = null;
+        return null;
+      });
   }
-  return swRegistrationPromise;
+  const reg = await swRegistrationPromise;
+  if (reg && !reg.active) {
+    try {
+      const readyReg = await navigator.serviceWorker.ready;
+      return readyReg || reg;
+    } catch {
+      return reg;
+    }
+  }
+  return reg;
 };
 
 const urlBase64ToUint8Array = (base64String: string): Uint8Array => {
@@ -285,11 +319,15 @@ const isStandaloneDisplayMode = (): boolean => {
   if (typeof window === 'undefined') return false;
   return (
     window.matchMedia('(display-mode: standalone)').matches ||
-    (window.navigator as unknown as { standalone?: boolean }).standalone === true
+    window.matchMedia('(display-mode: fullscreen)').matches ||
+    window.matchMedia('(display-mode: minimal-ui)').matches ||
+    window.matchMedia('(display-mode: window-controls-overlay)').matches ||
+    (window.navigator as unknown as { standalone?: boolean }).standalone === true ||
+    (typeof document !== 'undefined' && document.referrer.startsWith('android-app://'))
   );
 };
 
-export const syncDeviceWebPushSubscription = async (
+const runSyncDeviceWebPushSubscription = async (
   prefsOverride?: NotificationPreferences,
   isStandaloneOverride?: boolean
 ): Promise<WebPushSyncResult> => {
@@ -352,15 +390,29 @@ export const syncDeviceWebPushSubscription = async (
     }
 
     const effectivePrefs = prefsOverride ?? loadNotificationPreferences();
+    const userAgent = typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 220) : undefined;
     const saved = await savePushSubscription({
       endpoint: sub.endpoint,
       p256dh: keys.p256dh,
       auth: keys.auth,
-      userAgent: typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 220) : undefined,
+      userAgent,
       marketIds: effectivePrefs.selectedMarketIds,
       tomorrowAlerts: effectivePrefs.favoriteAlerts,
       isStandalone: standaloneFlag,
     });
+
+    const supaEndpoint = getActiveSupabaseEndpointConfig();
+    if (saved && supaEndpoint) {
+      void writeSwPushMetaCache({
+        supabaseUrl: supaEndpoint.url,
+        supabaseKey: supaEndpoint.key,
+        publicKey,
+        userAgent: userAgent || null,
+        marketIds: effectivePrefs.selectedMarketIds,
+        tomorrowAlerts: effectivePrefs.favoriteAlerts,
+        isStandalone: standaloneFlag,
+      });
+    }
 
     return {
       supported: true,
@@ -376,7 +428,24 @@ export const syncDeviceWebPushSubscription = async (
   }
 };
 
+export const syncDeviceWebPushSubscription = (
+  prefsOverride?: NotificationPreferences,
+  isStandaloneOverride?: boolean
+): Promise<WebPushSyncResult> => {
+  if (inFlightPushSyncPromise) {
+    return inFlightPushSyncPromise;
+  }
+  const runPromise = runSyncDeviceWebPushSubscription(prefsOverride, isStandaloneOverride).finally(() => {
+    if (inFlightPushSyncPromise === runPromise) {
+      inFlightPushSyncPromise = null;
+    }
+  });
+  inFlightPushSyncPromise = runPromise;
+  return runPromise;
+};
+
 export const unsubscribeDeviceFromWebPush = async (): Promise<boolean> => {
+  void writeSwPushMetaCache(null);
   if (!isWebPushSupported()) return false;
   try {
     const reg = await navigator.serviceWorker.getRegistration('/');
@@ -483,11 +552,14 @@ export const sendBrowserNotification = async ({
   if (!loadNotificationPreferences().enabled) return false;
   if (isAzerbaijanQuietHours()) return false;
 
-  const options: NotificationOptions = {
+  const options: NotificationOptions & { renotify?: boolean; vibrate?: number[] } = {
     body,
     icon,
     badge: '/badge-96x96.png',
-    tag,
+    tag: tag || `endirim-local-${Date.now()}`,
+    renotify: true,
+    silent: false,
+    vibrate: [200, 100, 200],
     data: { url },
   };
 

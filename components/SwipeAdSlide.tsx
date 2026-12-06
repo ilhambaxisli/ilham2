@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { ExternalLink, ChevronUp, ChevronDown, Megaphone } from 'lucide-react';
+import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import { ExternalLink, ChevronUp, ChevronDown, Megaphone, ShoppingCart } from 'lucide-react';
 import { BannerData } from '../types';
 import { normalizeAdLinkUrl } from './BannerEditorModal';
 import HtmlAdFrame from './HtmlAdFrame';
@@ -22,6 +22,8 @@ const SwipeAdSlide: React.FC<SwipeAdSlideProps> = ({
   variant = 'product',
 }) => {
   const [imgError, setImgError] = useState(false);
+  const [isImgLoading, setIsImgLoading] = useState(true);
+  const imgRef = useRef<HTMLImageElement | null>(null);
 
   useEffect(() => {
     setImgError(false);
@@ -35,37 +37,92 @@ const SwipeAdSlide: React.FC<SwipeAdSlideProps> = ({
   const showHtml = Boolean(adHtml);
   const showImage = Boolean(!showHtml && adImg && !imgError);
 
+  useLayoutEffect(() => {
+    if (!showImage) {
+      setIsImgLoading(false);
+      return;
+    }
+    const el = imgRef.current;
+    if (el && el.complete && el.naturalWidth > 0) {
+      setIsImgLoading(false);
+    } else {
+      setIsImgLoading(true);
+    }
+  }, [adImg, showImage]);
+
+  const handleAdImageLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
+    const img = e.currentTarget;
+    if (typeof img.decode === 'function') {
+      img.decode().catch(() => {}).finally(() => {
+        if (imgRef.current === img) {
+          setIsImgLoading(false);
+        }
+      });
+    } else {
+      setIsImgLoading(false);
+    }
+  };
+
+  const adCartLoaderOverlay = showImage && isImgLoading ? (
+    <div className="absolute inset-0 z-[15] flex items-center justify-center bg-gray-50/95 pointer-events-none">
+      <div className="relative flex items-center justify-center">
+        <div className="absolute inset-0 bg-green-100 rounded-full blur-md opacity-70 animate-pulse" />
+        <ShoppingCart className="relative w-8 h-8 sm:w-9 sm:h-9 text-green-600 animate-spin" strokeWidth={1.7} />
+      </div>
+    </div>
+  ) : null;
+
   const imageBlock = showHtml ? (
     <div className="w-full h-full relative overflow-hidden bg-white">
       <HtmlAdFrame html={adHtml} title={adTitle || 'Reklam'} interactive={false} />
     </div>
   ) : showImage ? (
     adFitMode === 'cover' ? (
-      <img
-        src={adImg}
-        alt={adTitle || 'Reklam'}
-        draggable={false}
-        referrerPolicy="no-referrer"
-        onError={() => setImgError(true)}
-        className="w-full h-full object-cover object-center scale-[1.02] pointer-events-none select-none"
-      />
+      <div className="relative w-full h-full overflow-hidden bg-gray-50">
+        {adCartLoaderOverlay}
+        <img
+          ref={imgRef}
+          src={adImg}
+          alt={adTitle || 'Reklam'}
+          draggable={false}
+          referrerPolicy="no-referrer"
+          onLoad={handleAdImageLoad}
+          onError={() => {
+            setIsImgLoading(false);
+            setImgError(true);
+          }}
+          className={`w-full h-full object-cover object-center scale-[1.02] pointer-events-none select-none transition-opacity duration-200 ${
+            isImgLoading ? 'opacity-0' : 'opacity-100'
+          }`}
+        />
+      </div>
     ) : (
       <div className="relative w-full h-full overflow-hidden flex items-center justify-center bg-gray-900">
+        {adCartLoaderOverlay}
         <img
           src={adImg}
           alt=""
           aria-hidden="true"
           draggable={false}
           referrerPolicy="no-referrer"
-          className="absolute inset-0 w-full h-full object-cover blur-lg scale-110 opacity-45 pointer-events-none select-none"
+          className={`absolute inset-0 w-full h-full object-cover blur-lg scale-110 pointer-events-none select-none transition-opacity duration-200 ${
+            isImgLoading ? 'opacity-0' : 'opacity-45'
+          }`}
         />
         <img
+          ref={imgRef}
           src={adImg}
           alt={adTitle || 'Reklam'}
           draggable={false}
           referrerPolicy="no-referrer"
-          onError={() => setImgError(true)}
-          className="relative z-10 w-full h-full object-contain pointer-events-none select-none"
+          onLoad={handleAdImageLoad}
+          onError={() => {
+            setIsImgLoading(false);
+            setImgError(true);
+          }}
+          className={`relative z-10 w-full h-full object-contain pointer-events-none select-none transition-opacity duration-200 ${
+            isImgLoading ? 'opacity-0' : 'opacity-100'
+          }`}
         />
       </div>
     )

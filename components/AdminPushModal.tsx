@@ -584,6 +584,7 @@ const AdminPushModal: React.FC<AdminPushModalProps> = ({
                 {result.ok ? (
                   <span>
                     Göndərildi: <strong>{result.sent ?? 0}</strong> / {result.total ?? 0} cihaz
+                    {(result.failed ?? 0) > 0 ? ` • ${result.failed} cihazda uğursuz` : ''}
                     {(result.removed ?? 0) > 0 ? ` (${result.removed} köhnə qeyd təmizləndi)` : ''}
                     {(result.total ?? 0) === 0 ? ' — Hələ qeydiyyatlı cihaz yoxdur. Əvvəlcə saytda bildirişə icazə verin.' : ''}
                   </span>

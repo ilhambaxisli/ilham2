@@ -1,5 +1,6 @@
 const SHELL_CACHE = 'endirim-shell-v2';
 const ASSET_CACHE = 'endirim-assets-v2';
+const PUSH_META_CACHE = 'endirim-push-meta-v1';
 const PRECACHE_URLS = [
   '/',
   '/site.webmanifest',
@@ -25,7 +26,7 @@ self.addEventListener('install', (event) => {
 });
 
 self.addEventListener('activate', (event) => {
-  const validCaches = new Set([SHELL_CACHE, ASSET_CACHE]);
+  const validCaches = new Set([SHELL_CACHE, ASSET_CACHE, PUSH_META_CACHE]);
   event.waitUntil(
     caches
       .keys()
@@ -151,11 +152,12 @@ self.addEventListener('fetch', (event) => {
 });
 
 self.addEventListener('push', (event) => {
+  const uniqueFallbackTag = `endirim-push-${Date.now()}`;
   let payload = {
     title: 'endirim.net',
     body: 'Yeni endirimlər əlavə olundu!',
     url: '/',
-    tag: 'endirim-push',
+    tag: uniqueFallbackTag,
     icon: '/favicon-192x192.png',
   };
 
@@ -163,11 +165,15 @@ self.addEventListener('push', (event) => {
     try {
       const parsed = event.data.json();
       if (parsed && typeof parsed === 'object') {
+        const parsedTag =
+          typeof parsed.tag === 'string' && parsed.tag.trim() && parsed.tag.trim() !== 'endirim-push'
+            ? parsed.tag.trim()
+            : uniqueFallbackTag;
         payload = {
           title: typeof parsed.title === 'string' && parsed.title.trim() ? parsed.title.trim() : payload.title,
           body: typeof parsed.body === 'string' && parsed.body.trim() ? parsed.body.trim() : payload.body,
           url: typeof parsed.url === 'string' && parsed.url.trim() ? parsed.url.trim() : payload.url,
-          tag: typeof parsed.tag === 'string' && parsed.tag.trim() ? parsed.tag.trim() : payload.tag,
+          tag: parsedTag,
           icon: typeof parsed.icon === 'string' && parsed.icon.trim() ? parsed.icon.trim() : payload.icon,
         };
       }
@@ -184,14 +190,83 @@ self.addEventListener('push', (event) => {
   }
 
   event.waitUntil(
-    self.registration.showNotification(payload.title, {
-      body: payload.body,
-      icon: payload.icon,
-      badge: '/badge-96x96.png',
-      tag: payload.tag,
-      renotify: true,
-      data: { url: payload.url },
-    })
+    self.registration
+      .showNotification(payload.title, {
+        body: payload.body,
+        icon: payload.icon,
+        badge: '/badge-96x96.png',
+        tag: payload.tag,
+        renotify: true,
+        silent: false,
+        vibrate: [200, 100, 200],
+        timestamp: Date.now(),
+        data: { url: payload.url },
+      })
+      .catch(() =>
+        self.registration.showNotification(payload.title, {
+          body: payload.body,
+          data: { url: payload.url },
+        })
+      )
+  );
+});
+
+self.addEventListener('pushsubscriptionchange', (event) => {
+  event.waitUntil(
+    (async () => {
+      try {
+        const metaCache = await caches.open(PUSH_META_CACHE);
+        const metaRes = await metaCache.match('/__push_meta');
+        const meta = metaRes ? await metaRes.json().catch(() => null) : null;
+
+        let newSub = event.newSubscription || null;
+        if (!newSub) {
+          const appKey = event.oldSubscription?.options?.applicationServerKey;
+          if (appKey) {
+            newSub = await self.registration.pushManager.subscribe({
+              userVisibleOnly: true,
+              applicationServerKey: appKey,
+            });
+          } else if (meta?.publicKey) {
+            const padding = '='.repeat((4 - (meta.publicKey.length % 4)) % 4);
+            const base64 = (meta.publicKey + padding).replace(/-/g, '+').replace(/_/g, '/');
+            const raw = atob(base64);
+            const bytes = new Uint8Array(raw.length);
+            for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i);
+            newSub = await self.registration.pushManager.subscribe({
+              userVisibleOnly: true,
+              applicationServerKey: bytes.buffer,
+            });
+          }
+        }
+
+        if (!newSub || !meta?.supabaseUrl || !meta?.supabaseKey) return;
+        const json = newSub.toJSON();
+        const p256dh = json?.keys?.p256dh;
+        const auth = json?.keys?.auth;
+        if (!newSub.endpoint || !p256dh || !auth) return;
+
+        await fetch(`${meta.supabaseUrl}/rest/v1/rpc/upsert_push_subscription`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            apikey: meta.supabaseKey,
+            Authorization: `Bearer ${meta.supabaseKey}`,
+          },
+          body: JSON.stringify({
+            p_endpoint: newSub.endpoint,
+            p_p256dh: p256dh,
+            p_auth: auth,
+            p_user_agent: meta.userAgent || null,
+            p_market_ids: meta.marketIds === undefined ? null : meta.marketIds,
+            p_tomorrow_alerts: meta.tomorrowAlerts ?? true,
+            p_is_standalone: Boolean(meta.isStandalone),
+          }),
+        });
+      } catch {
+        // Ignore background subscription rotation errors; client re-syncs on next open
+      }
+    })()
   );
 });
 
