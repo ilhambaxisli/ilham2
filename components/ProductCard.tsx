@@ -928,7 +928,7 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
             : isRowOnMobile
               ? 'flex-1 min-w-0 pl-3.5 sm:pl-2.5 p-1 sm:p-2.5 flex flex-col justify-between h-full'
               : isThreeColMobile
-                ? 'px-1.5 pt-1 pb-1.5 sm:px-2 sm:pt-1.5 sm:pb-2 flex-1 flex flex-col justify-start'
+                ? 'px-1.5 pt-1 pb-1.5 sm:px-2 sm:pt-1.5 sm:pb-1.5 flex-1 flex flex-col justify-between'
                 : `${isMini ? 'p-2 sm:p-2.5' : 'p-2 sm:p-2.5'} flex-1 flex flex-col justify-between`
       }`}>
         <div>
@@ -987,7 +987,7 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
             </div>
           )}
           {/* Left: Prices */}
-          <div className={isMini && !isMiniRow ? 'flex flex-col items-start justify-center gap-0.5 min-h-[2.4rem] sm:min-h-[2.7rem] min-w-0' : `flex flex-wrap items-baseline ${isThreeColMobile || isMiniRow ? 'gap-x-1 sm:gap-x-1.5' : 'gap-x-1.5'} gap-y-0.5 min-w-0`}>
+          <div className={isMini && !isMiniRow ? 'flex flex-col items-start justify-center gap-0.5 min-h-[2.4rem] sm:min-h-[2.7rem] min-w-0' : `flex ${isThreeColMobile ? 'flex-nowrap overflow-hidden' : 'flex-wrap'} items-baseline ${isThreeColMobile || isMiniRow ? 'gap-x-1 sm:gap-x-1.5' : 'gap-x-1.5'} gap-y-0.5 min-w-0`}>
             <span className={`font-black ${isExpired ? 'text-gray-500' : 'text-emerald-600'} leading-none ${
               isMiniRow
                 ? 'text-[15px] min-[380px]:text-[16px] sm:text-lg'
@@ -996,7 +996,7 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
                   : isRowOnMobile
                     ? 'text-xl min-[380px]:text-2xl sm:text-xl'
                     : isThreeColMobile
-                      ? 'text-[16.5px] min-[380px]:text-[18px] min-[400px]:text-[19px] sm:text-[22px]'
+                      ? 'text-[15.5px] min-[380px]:text-[17px] min-[400px]:text-[18.5px] sm:text-[21px]'
                       : isMini
                         ? 'text-[15px] sm:text-lg'
                         : 'text-lg sm:text-xl'
@@ -1012,7 +1012,7 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
                     : isRowOnMobile
                       ? 'text-xs min-[380px]:text-sm sm:text-sm'
                       : isThreeColMobile
-                        ? 'text-[10.5px] min-[400px]:text-[11.5px] sm:text-sm'
+                        ? 'text-[10px] min-[380px]:text-[10.5px] min-[400px]:text-[11.5px] sm:text-sm'
                         : isMini
                           ? 'text-[11px] sm:text-xs'
                           : 'text-xs sm:text-sm'

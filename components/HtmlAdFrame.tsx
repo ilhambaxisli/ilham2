@@ -54,7 +54,7 @@ const HtmlAdFrame: React.FC<HtmlAdFrameProps> = ({
   if (!srcDoc) return null;
 
   return (
-    <div className="relative flex-1 self-stretch w-full h-full overflow-hidden">
+    <div className="relative flex-1 self-stretch min-h-0 w-full h-full overflow-hidden">
       {isFrameLoading && (
         <div className="absolute inset-0 z-[4] flex items-center justify-center bg-gray-50/95 pointer-events-none">
           <div className="relative flex items-center justify-center">
@@ -70,7 +70,7 @@ const HtmlAdFrame: React.FC<HtmlAdFrameProps> = ({
         scrolling="no"
         referrerPolicy="no-referrer"
         onLoad={() => setIsFrameLoading(false)}
-        className={`w-full h-full border-0 block bg-transparent transition-opacity duration-200 ${
+        className={`absolute inset-0 w-full h-full border-0 block bg-transparent transition-opacity duration-200 ${
           isFrameLoading ? 'opacity-0' : 'opacity-100'
         } ${interactive ? 'pointer-events-auto' : 'pointer-events-none select-none'} ${className}`}
       />

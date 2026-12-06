@@ -68,28 +68,144 @@ export const normalizeProductNameForMatch = (productName?: string): string => {
   return applyProductNameSynonyms(foldAzerbaijaniText(productName));
 };
 
+const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const normalizeUnitsInText = (text: string): string => {
+  if (!text) return '';
+  return text
+    .replace(/(\d+(?:[.,]\d+)?)\s*(?:kq|kg)\b/g, '$1 kg')
+    .replace(/(\d+(?:[.,]\d+)?)\s*(?:qr|gr|q|g)\b/g, '$1 q')
+    .replace(/(\d+(?:[.,]\d+)?)\s*(?:litr|lt|l)\b/g, '$1 l')
+    .replace(/(\d+(?:[.,]\d+)?)\s*ml\b/g, '$1 ml')
+    .replace(/(\d+(?:[.,]\d+)?)\s*(?:ededli|eded|ed|dene|packa|pack)\b/g, '$1 ed')
+    .replace(/\s+/g, ' ')
+    .trim();
+};
+
+const matchesNumericTokenInText = (textWithNormalizedUnits: string, numToken: string): boolean => {
+  const normDec = numToken.replace(/,/g, '.');
+  const altDec = normDec.replace(/\./g, ',');
+  const numPattern =
+    normDec === altDec
+      ? escapeRegExp(normDec)
+      : `(?:${escapeRegExp(normDec)}|${escapeRegExp(altDec)})`;
+  const boundaryRe = new RegExp(`(?:^|[^0-9.,])${numPattern}(?=$|[^0-9.,])`);
+  if (boundaryRe.test(textWithNormalizedUnits)) return true;
+
+  // Standalone "kg"/"kq"/"lt"/"litr" without an explicit number represents 1 kg / 1 l
+  if (normDec === '1') {
+    const withoutNumberedUnits = textWithNormalizedUnits.replace(
+      /\d+(?:[.,]\d+)?\s*(?:kq|kg|litr|lt|l|qr|gr|q|g|ml|ededli|eded|ed)\b/g,
+      ' '
+    );
+    if (/(?:^|\s|\(|,|\/|-)(?:kq|kg|litr|lt)(?=$|\s|,|\.|\/|-|\))/.test(withoutNumberedUnits)) {
+      return true;
+    }
+  }
+  return false;
+};
+
 export const prepareProductSearchQuery = (query: string) => {
   const qNorm = normalizeTextForSearch(query);
   const qCanon = applyProductNameSynonyms(qNorm);
-  return { qNorm, qCanon };
+  const qWithUnits = normalizeUnitsInText(qNorm);
+  const qTokens = qWithUnits.split(/\s+/).filter(Boolean);
+  return { qNorm, qCanon, qWithUnits, qTokens };
 };
 
 export const matchesNormalizedProductSearch = (
   normName: string,
   canonName: string,
   qNorm: string,
-  qCanon: string
+  qCanon: string,
+  qTokens?: string[]
 ): boolean => {
   if (!qNorm) return true;
   if (normName.includes(qNorm)) return true;
   if (qCanon && canonName.includes(qCanon)) return true;
-  return false;
+
+  const normWithUnits = normalizeUnitsInText(normName);
+  const canonWithUnits = normalizeUnitsInText(canonName);
+  const qWithUnits = normalizeUnitsInText(qNorm);
+  if (qWithUnits && normWithUnits.includes(qWithUnits)) return true;
+
+  const tokens = qTokens && qTokens.length > 0 ? qTokens : qWithUnits.split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return true;
+
+  // Single token fallback (e.g., standalone numeric search or unit-normalized single word)
+  if (tokens.length === 1) {
+    const tok = tokens[0];
+    if (/^\d+(?:[.,]\d+)?$/.test(tok)) {
+      return matchesNumericTokenInText(normWithUnits, tok);
+    }
+    const canonTok = applyProductNameSynonyms(tok);
+    return normWithUnits.includes(tok) || (Boolean(canonTok) && canonWithUnits.includes(canonTok));
+  }
+
+  // Multi-token search (e.g., "yag 1", "1 yag", "gunebaxan yag", "yag 1kg"):
+  // every token must match somewhere in the product name/gramaj
+  return tokens.every((tok) => {
+    if (/^\d+(?:[.,]\d+)?$/.test(tok)) {
+      return matchesNumericTokenInText(normWithUnits, tok);
+    }
+    const canonTok = applyProductNameSynonyms(tok);
+    return normWithUnits.includes(tok) || (Boolean(canonTok) && canonWithUnits.includes(canonTok));
+  });
 };
 
 export const matchesProductSearch = (productName: string, query: string): boolean => {
-  const { qNorm, qCanon } = prepareProductSearchQuery(query);
+  const { qNorm, qCanon, qTokens } = prepareProductSearchQuery(query);
   if (!qNorm) return true;
   const normName = normalizeTextForSearch(productName || '');
   const canonName = applyProductNameSynonyms(normName);
-  return matchesNormalizedProductSearch(normName, canonName, qNorm, qCanon);
+  return matchesNormalizedProductSearch(normName, canonName, qNorm, qCanon, qTokens);
+};
+
+/**
+ * Extracts a comparable weight/volume score so search results can be sorted from
+ * highest gramaj to lowest (e.g. 5lt -> 1kg/1lt -> 500q -> 200g -> pieces -> none).
+ */
+export const getProductWeightSortValue = (productName?: string): number => {
+  if (!productName) return -1;
+  const raw = productName.trim();
+
+  // Match mass/volume or count expressions like "1 kg", "200q", "2x500 q", "1.5 lt", "12 əd."
+  const qtyRe =
+    /(?:^|\s|\()(\d+(?:[.,]\d+)?)\s*(?:[xX*]\s*(\d+(?:[.,]\d+)?))?\s*(kq|kg|qr|gr|q|g|ml|litr|lt|l|[əƏ]d[əƏ]dl[iİı]|[əƏ]d[əƏ]d|ededl[iİı]|eded|[əƏ]dl[iİı]|edl[iİı]|[əƏ]d\.?|[əƏ]d|ed\.?|dənə|dene|paçka|pack)(?=\)|$|\s|,|\.)/gi;
+
+  let bestMassVol = -1;
+  let bestPieceCount = -1;
+  let match: RegExpExecArray | null;
+
+  while ((match = qtyRe.exec(raw)) !== null) {
+    const n1 = parseFloat((match[1] || '').replace(',', '.'));
+    if (isNaN(n1) || n1 <= 0) continue;
+    const n2 = match[2] ? parseFloat(match[2].replace(',', '.')) : NaN;
+    const totalNum = !isNaN(n2) && n2 > 0 ? n1 * n2 : n1;
+    const unit = (match[3] || '').toLowerCase();
+
+    if (unit === 'kg' || unit === 'kq' || unit === 'l' || unit === 'lt' || unit === 'litr') {
+      const scaled = totalNum * 1000;
+      if (scaled > bestMassVol) bestMassVol = scaled;
+    } else if (unit === 'q' || unit === 'g' || unit === 'qr' || unit === 'gr' || unit === 'ml') {
+      if (totalNum > bestMassVol) bestMassVol = totalNum;
+    } else {
+      if (totalNum > bestPieceCount) bestPieceCount = totalNum;
+    }
+  }
+
+  if (bestMassVol > 0) {
+    return 1_000_000 + bestMassVol;
+  }
+
+  // Standalone "kg" / "kq" / "lt" / "litr" without explicit number => 1 kg / 1 lt (1000)
+  if (/(?:^|\s|\(|,|\/|-)(?:kq|kg|litr|lt)\b/i.test(raw)) {
+    return 1_000_000 + 1000;
+  }
+
+  if (bestPieceCount > 0) {
+    return bestPieceCount;
+  }
+
+  return -1;
 };
