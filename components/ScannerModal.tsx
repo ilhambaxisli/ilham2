@@ -120,7 +120,10 @@ const ScannerModal: React.FC<ScannerModalProps> = ({
       // 1. Check if it is a PDF that needs page-by-page processing
       if (mimeType === 'application/pdf' || (typeof data === 'string' && data.startsWith('application/pdf'))) {
         const pdfData = data instanceof ArrayBuffer ? data : convertDataURIToBinary(data as string);
-        const pdfjsLib = (window as any).pdfjsLib;
+        const pdfjsLib = (window as any).pdfjsLib || (window as any)['pdfjs-dist/build/pdf'];
+        if (pdfjsLib?.GlobalWorkerOptions && !pdfjsLib.GlobalWorkerOptions.workerSrc) {
+          pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+        }
         const loadingTask = pdfjsLib.getDocument({ data: pdfData });
         const pdf = await loadingTask.promise;
         const numPages = pdf.numPages;

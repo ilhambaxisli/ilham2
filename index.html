@@ -3,7 +3,7 @@
 <html lang="az">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />
     <title>endirim.net – Market Endirimləri və Qiymət Müqayisəsi</title>
     <meta
       name="description"
@@ -90,19 +90,12 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <!-- PDF.js for sequential page processing -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-    <script>
-      // Configure PDF.js worker safely
-      try {
-        const pdfLib = window.pdfjsLib || window['pdfjs-dist/build/pdf'];
-        if (pdfLib && pdfLib.GlobalWorkerOptions) {
-          pdfLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-        }
-      } catch (e) {
-        console.warn("PDF worker initialization:", e);
-      }
-    </script>
+    <!-- PDF.js for sequential page processing (deferred so it never blocks initial startup) -->
+    <script
+      defer
+      src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"
+      onload="try{var p=window.pdfjsLib||window['pdfjs-dist/build/pdf'];if(p&&p.GlobalWorkerOptions){p.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';}}catch(e){}"
+    ></script>
     <style>
       body {
         font-family: 'Inter', sans-serif;

@@ -1622,12 +1622,7 @@ const App: React.FC = () => {
       setActiveCategoryDropdown(null);
       setIsMarketSwitcherOpen(false);
       if (showFavorites) setShowFavorites(false);
-      if (!wasSearchable || debouncedSearchQuery.trim().length < 2) {
-        setDebouncedSearchQuery(q);
-        setIsSearching(false);
-      } else {
-        setIsSearching(true);
-      }
+      setIsSearching(true);
       if (!wasSearchable && !originMarketId) {
         programmaticSearchScrollUntilRef.current = Date.now() + 380;
         lastSearchScrollSampleRef.current = { y: 0, t: performance.now() };
@@ -1700,9 +1695,23 @@ const App: React.FC = () => {
       setDebouncedSearchQuery(searchQuery.trim().length >= 2 ? searchQuery : '');
       setDebouncedMaxPrice(maxPrice || '');
       setIsSearching(false);
-    }, 90);
+    }, 600);
     return () => { clearTimeout(handler); };
   }, [searchQuery, maxPrice]);
+
+  const handleImmediateSearchSubmit = useCallback(() => {
+    const trimmed = searchQuery.trim();
+    if (trimmed.length >= 2) {
+      setDebouncedSearchQuery(searchQuery);
+      setDebouncedMaxPrice(maxPrice || '');
+      setIsSearching(false);
+      recordRecentSearch(searchQuery, true);
+    } else {
+      setDebouncedSearchQuery('');
+      setDebouncedMaxPrice(maxPrice || '');
+      setIsSearching(false);
+    }
+  }, [searchQuery, maxPrice, recordRecentSearch]);
 
   useEffect(() => {
     const trimmed = debouncedSearchQuery.trim();
@@ -1848,34 +1857,28 @@ const App: React.FC = () => {
         return;
       }
 
-      // Fast upward flick or hitting top edge while sliced -> snap directly to the first product
-      if (curY <= 10 || prev.vy < -2.6) {
+      // Fast upward flick or hitting top edge after scrolling up while sliced -> snap directly to the first product
+      if ((curY <= 10 && prev.vy < -0.2) || prev.vy < -2.6) {
         jumpToFirstProductInMarket();
+        return;
+      }
+
+      // Calmly scrolled up into the top sentinel below the sticky header -> prepend previous 24 items
+      if (prev.vy < -0.05) {
+        const topEl = loadMoreTopSentinelRef.current;
+        if (topEl) {
+          const headerBottom = stickyHeaderRef.current?.getBoundingClientRect().bottom ?? 120;
+          const rect = topEl.getBoundingClientRect();
+          if (rect.top >= headerBottom + 4 && rect.top <= window.innerHeight) {
+            handleLoadMoreUpward(false);
+          }
+        }
       }
     };
 
     window.addEventListener('scroll', handleSlicedScroll, { passive: true });
     return () => window.removeEventListener('scroll', handleSlicedScroll);
-  }, [activeMarketId, showFavorites, detailStartOffset, jumpToFirstProductInMarket]);
-
-  // IntersectionObserver for smooth upward lazy loading when scrolled up calmly
-  useEffect(() => {
-    if (!activeMarketId || showFavorites || detailStartOffset <= 0) return;
-    const el = loadMoreTopSentinelRef.current;
-    if (!el) return;
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0]?.isIntersecting) {
-          handleLoadMoreUpward(false);
-        }
-      },
-      { rootMargin: '40px 0px' }
-    );
-
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [activeMarketId, showFavorites, detailStartOffset, handleLoadMoreUpward]);
+  }, [activeMarketId, showFavorites, detailStartOffset, jumpToFirstProductInMarket, handleLoadMoreUpward]);
 
   // IntersectionObserver for smooth downward lazy loading in normal product list
   useEffect(() => {
@@ -2649,6 +2652,12 @@ const App: React.FC = () => {
   }, [sortedMarkets, isCloudConnected, hasCloudMarketsArrived]);
 
   const isInitialDataReady = !isCloudConnected || (hasCloudMarketsArrived && hasCloudBannersArrived) || cloudWaitTimedOut;
+  const initialPreloadActiveMarketIdRef = useRef(activeMarketId);
+  initialPreloadActiveMarketIdRef.current = activeMarketId;
+  const initialPreloadDisplayMarketsRef = useRef(displayMarkets);
+  initialPreloadDisplayMarketsRef.current = displayMarkets;
+  const initialPreloadSampleFeaturedRef = useRef(sampleFeaturedProducts);
+  initialPreloadSampleFeaturedRef.current = sampleFeaturedProducts;
 
   useEffect(() => {
     if (!isLoading || !isInitialDataReady || hasStartedInitialAssetPreloadRef.current) return;
@@ -2656,7 +2665,12 @@ const App: React.FC = () => {
     let cancelled = false;
 
     const preloadUrls = new Set<string>();
-    const targetMarket = activeMarketId ? displayMarkets.find(m => m.id === activeMarketId) : null;
+    const currentActiveMarketId = initialPreloadActiveMarketIdRef.current;
+    const currentDisplayMarkets = initialPreloadDisplayMarketsRef.current;
+    const currentSampleFeatured = initialPreloadSampleFeaturedRef.current;
+    const targetMarket = currentActiveMarketId
+      ? currentDisplayMarkets.find(m => m.id === currentActiveMarketId)
+      : null;
 
     if (targetMarket) {
       if (targetMarket.logoUrl) preloadUrls.add(targetMarket.logoUrl);
@@ -2668,10 +2682,10 @@ const App: React.FC = () => {
         if (url) preloadUrls.add(url);
       });
     } else {
-      displayMarkets.forEach((m) => {
+      currentDisplayMarkets.forEach((m) => {
         if (m.logoUrl) preloadUrls.add(m.logoUrl);
       });
-      sampleFeaturedProducts.slice(0, 10).forEach(({ product }) => {
+      currentSampleFeatured.slice(0, 10).forEach(({ product }) => {
         const explicit = getExplicitProductImageUrl(product);
         const url = explicit || `https://tse2.mm.bing.net/th?q=${encodeURIComponent((product.productName || '') + ' product')}&w=200&h=200&c=7&rs=1&p=0`;
         if (url) preloadUrls.add(url);
@@ -2710,7 +2724,10 @@ const App: React.FC = () => {
 
     const waitCapMs = preloadUrls.size > 0 ? 1100 : 0;
     const fontReady = typeof document !== 'undefined' && document.fonts?.ready
-      ? document.fonts.ready.catch(() => {})
+      ? Promise.race([
+          document.fonts.ready.catch(() => {}),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 750)),
+        ])
       : Promise.resolve();
     const imagesReady = preloadUrls.size > 0
       ? Promise.allSettled(Array.from(preloadUrls).map(preloadSingle))
@@ -2742,7 +2759,16 @@ const App: React.FC = () => {
       }
       keptImgs.length = 0;
     };
-  }, [isLoading, isInitialDataReady, activeMarketId, displayMarkets, sampleFeaturedProducts]);
+  }, [isLoading, isInitialDataReady]);
+
+  // Absolute failsafe: never allow the opening loading screen to remain stuck beyond 3.2s
+  useEffect(() => {
+    if (!isLoading) return;
+    const hardSafetyTimer = window.setTimeout(() => {
+      setIsLoading(false);
+    }, 3200);
+    return () => window.clearTimeout(hardSafetyTimer);
+  }, [isLoading]);
 
   const [homeOppLimit, setHomeOppLimit] = useState<number>(24);
   const [homeOppColumnCount, setHomeOppColumnCount] = useState<number>(() => {
@@ -2788,7 +2814,7 @@ const App: React.FC = () => {
   const accentColor = currentMarket?.themeColor || 'green';
 
   const productPriceIndex = useMemo(() => {
-    const index = new Map<string, { price: number; marketId: string }[]>();
+    const index = new Map<string, { price: number; priceStr: string; marketId: string; marketName: string }[]>();
     displayMarkets.forEach(m => {
         if (isOmidMarket(m)) return;
         const catalogs = m.catalogs && m.catalogs.length > 0
@@ -2801,8 +2827,9 @@ const App: React.FC = () => {
                 const name = normalizeProductNameForMatch(p.productName);
                 const price = parsePriceNumber(p.newPrice);
                 if (!isNaN(price) && name) {
+                    const priceStr = String(p.newPrice ?? '').replace(/\s*₼/g, '').trim() || String(price);
                     if (!index.has(name)) index.set(name, []);
-                    index.get(name)!.push({ price, marketId: m.id });
+                    index.get(name)!.push({ price, priceStr, marketId: m.id, marketName: m.name });
                 }
             });
         });
@@ -2810,16 +2837,28 @@ const App: React.FC = () => {
     return index;
   }, [displayMarkets]);
 
-  const checkForCheaperAlternative = (currentProduct: DiscountProduct, currentMarketId: string): boolean => {
+  const getCheaperAlternative = (
+    currentProduct: DiscountProduct,
+    currentMarketId: string
+  ): { marketName: string; price: string } | null => {
     const name = normalizeProductNameForMatch(currentProduct.productName);
     const currentPrice = parsePriceNumber(currentProduct.newPrice);
-    if (isNaN(currentPrice) || !name) return false;
+    if (isNaN(currentPrice) || !name) return null;
     const alternatives = productPriceIndex.get(name);
-    if (!alternatives) return false;
+    if (!alternatives) return null;
+    let best: { price: number; priceStr: string; marketId: string; marketName: string } | null = null;
     for (const alt of alternatives) {
-        if (alt.marketId !== currentMarketId && alt.price < currentPrice) return true;
+      if (alt.marketId !== currentMarketId && alt.price < currentPrice) {
+        if (!best || alt.price < best.price) {
+          best = alt;
+        }
+      }
     }
-    return false;
+    return best ? { marketName: best.marketName, price: best.priceStr } : null;
+  };
+
+  const checkForCheaperAlternative = (currentProduct: DiscountProduct, currentMarketId: string): boolean => {
+    return Boolean(getCheaperAlternative(currentProduct, currentMarketId));
   };
 
   const isOpportunityExportOpen = opportunityInstagramIndex !== null;
@@ -2953,11 +2992,13 @@ const App: React.FC = () => {
       const indexed = allProductEntries
         .map((entry, idx) => {
           const normName = normalizeTextForSearch(entry.product.productName || '');
+          const cheaperAlt = (entry.product as any)._isUpcoming ? null : getCheaperAlternative(entry.product, market.id);
           return {
             product: entry.product,
             productWithMeta: {
               ...entry.product,
-              _hasCheaper: (entry.product as any)._isUpcoming ? false : checkForCheaperAlternative(entry.product, market.id)
+              _hasCheaper: Boolean(cheaperAlt),
+              _cheaperAlternative: cheaperAlt
             },
             normName,
             canonName: applyProductNameSynonyms(normName),
@@ -3419,12 +3460,24 @@ const App: React.FC = () => {
     const targetId = `category-section-${marketId}-${encodeURIComponent(categoryName)}`;
     const el = document.getElementById(targetId);
     if (!el) return false;
-    const measuredHeader = stickyHeaderRef.current?.offsetHeight || stickyHeaderHeight;
-    const headerOffset = measuredHeader < 130 ? Math.max(measuredHeader, 140) : measuredHeader;
-    const targetY = el.getBoundingClientRect().top + window.scrollY - headerOffset - 8;
-    jumpSettledAtRef.current = Date.now() + 600;
-    window.scrollTo({ top: Math.max(0, targetY), behavior: 'auto' });
-    scrollVelocityRef.current = { y: window.scrollY, t: performance.now(), vy: 0 };
+
+    const alignToCategory = () => {
+      const elNow = document.getElementById(targetId);
+      if (!elNow) return;
+      const measuredHeader = stickyHeaderRef.current?.offsetHeight || stickyHeaderHeight;
+      const headerOffset = measuredHeader < 130 ? Math.max(measuredHeader, 140) : measuredHeader;
+      const targetY = elNow.getBoundingClientRect().top + window.scrollY - headerOffset - 8;
+      jumpSettledAtRef.current = Date.now() + 600;
+      window.scrollTo({ top: Math.max(0, targetY), behavior: 'auto' });
+      scrollVelocityRef.current = { y: window.scrollY, t: performance.now(), vy: 0 };
+    };
+
+    alignToCategory();
+    requestAnimationFrame(() => {
+      if (clickedCategoryRef.current === categoryName) {
+        alignToCategory();
+      }
+    });
 
     const detailEl = marketDetailContainerRef.current;
     if (
@@ -5256,42 +5309,38 @@ const App: React.FC = () => {
     if (!activeMarketObj) return;
     clickedCategoryRef.current = categoryName;
     const isUpcomingTarget = categoryName === UPCOMING_CATEGORY_NAME;
-    const startIdx = activeMarketFullOrderedProducts.findIndex(p => {
-      const cat = (p as any)._isUpcoming
-        ? UPCOMING_CATEGORY_NAME
-        : ((p.category || 'Digər').trim() || 'Digər');
+    const firstIdx = activeMarketFullOrderedProducts.findIndex(p => {
+      const cat = (p as any)._isUpcoming ? UPCOMING_CATEGORY_NAME : ((p.category || 'Digər').trim() || 'Digər');
       return cat === categoryName;
     });
-    if (startIdx < 0) return;
+    if (firstIdx < 0) return;
 
-    const catInfo = activeMarketCategoriesWithCounts.find(c => c.name === categoryName);
-    const catCount = catInfo?.count || 1;
-    const desiredStartOffset = startIdx >= 28 ? Math.max(0, startIdx - 18) : 0;
-    const initialCatBatch = Math.min(catCount, isUpcomingTarget ? 18 : 15);
-    const neededEnd = Math.min(
-      activeMarketFullOrderedProducts.length,
-      Math.max(startIdx + initialCatBatch, desiredStartOffset + 24)
-    );
+    const currentStart = detailStartOffset;
+    const currentEnd = detailStartOffset + visibleDetailCount;
+    if (firstIdx >= currentStart && firstIdx < currentEnd) {
+      const targetId = `category-section-${activeMarketObj.id}-${encodeURIComponent(categoryName)}`;
+      const existingEl = document.getElementById(targetId);
+      const measuredHeader = stickyHeaderRef.current?.offsetHeight || stickyHeaderHeight;
+      const headerOffset = measuredHeader < 130 ? Math.max(measuredHeader, 140) : measuredHeader;
+      const desiredY = existingEl ? existingEl.getBoundingClientRect().top + window.scrollY - headerOffset - 8 : 0;
+      const maxScrollableY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
 
-    const isJumpingUp = startIdx < detailStartOffset;
-    const isJumpingFarDown = startIdx >= visibleDetailCount && desiredStartOffset > detailStartOffset;
-
-    if (isJumpingUp || isJumpingFarDown) {
-      pendingCategoryScrollRef.current = { marketId: activeMarketObj.id, category: categoryName };
-      upwardPrependAnchorRef.current = null;
-      isUpwardLoadingRef.current = false;
-      upwardCooldownUntilRef.current = Date.now() + 700;
-      jumpSettledAtRef.current = Date.now() + 700;
-      setDetailStartOffset(desiredStartOffset);
-      setVisibleDetailCount(neededEnd);
-    } else if (neededEnd > visibleDetailCount) {
-      pendingCategoryScrollRef.current = { marketId: activeMarketObj.id, category: categoryName };
-      setVisibleDetailCount(neededEnd);
-    } else {
-      pendingCategoryScrollRef.current = null;
-      performCategoryScrollAndAnimate(activeMarketObj.id, categoryName, { skipSlideAnim: isUpcomingTarget });
+      if (firstIdx <= currentStart + 8 || desiredY <= maxScrollableY + 12) {
+        pendingCategoryScrollRef.current = null;
+        performCategoryScrollAndAnimate(activeMarketObj.id, categoryName, { skipSlideAnim: isUpcomingTarget });
+        return;
+      }
     }
-  }, [activeMarketObj, activeMarketFullOrderedProducts, activeMarketCategoriesWithCounts, visibleDetailCount, detailStartOffset, performCategoryScrollAndAnimate]);
+
+    pendingCategoryScrollRef.current = { marketId: activeMarketObj.id, category: categoryName };
+    if (firstIdx === 0 || (firstIdx <= 24 && activeMarketFullOrderedProducts.length - firstIdx >= 12)) {
+      setDetailStartOffset(0);
+      setVisibleDetailCount(prev => Math.max(prev, firstIdx + 24));
+    } else {
+      setDetailStartOffset(firstIdx);
+      setVisibleDetailCount(prev => Math.max(24, prev));
+    }
+  }, [activeMarketObj, activeMarketFullOrderedProducts, detailStartOffset, visibleDetailCount, stickyHeaderHeight, performCategoryScrollAndAnimate]);
   scrollToActiveCategorySectionRef.current = scrollToActiveCategorySection;
 
   useLayoutEffect(() => {
@@ -5299,44 +5348,6 @@ const App: React.FC = () => {
     if (!pending || pending.marketId !== activeMarketId) return;
 
     const isUpcomingTarget = pending.category === UPCOMING_CATEGORY_NAME;
-    const targetStartIdx = activeMarketFullOrderedProducts.findIndex((p) => {
-      const cat = (p as any)._isUpcoming
-        ? UPCOMING_CATEGORY_NAME
-        : ((p.category || 'Digər').trim() || 'Digər');
-      return cat === pending.category;
-    });
-
-    if (targetStartIdx === -1) {
-      pendingCategoryScrollRef.current = null;
-      return;
-    }
-
-    const desiredStartOffset = targetStartIdx >= 28 ? Math.max(0, targetStartIdx - 18) : 0;
-    const catCount = activeMarketCategoriesWithCounts.find((c) => c.name === pending.category)?.count || 1;
-    const initialCatBatch = Math.min(catCount, isUpcomingTarget ? 18 : 15);
-    const neededEnd = Math.min(
-      activeMarketFullOrderedProducts.length,
-      Math.max(targetStartIdx + initialCatBatch, desiredStartOffset + 24)
-    );
-
-    if (
-      targetStartIdx < detailStartOffset ||
-      (desiredStartOffset > detailStartOffset && targetStartIdx >= visibleDetailCount)
-    ) {
-      upwardPrependAnchorRef.current = null;
-      isUpwardLoadingRef.current = false;
-      upwardCooldownUntilRef.current = Date.now() + 700;
-      jumpSettledAtRef.current = Date.now() + 700;
-      setDetailStartOffset(desiredStartOffset);
-      setVisibleDetailCount(neededEnd);
-      return;
-    }
-
-    if (neededEnd > visibleDetailCount) {
-      setVisibleDetailCount(neededEnd);
-      return;
-    }
-
     if (performCategoryScrollAndAnimate(pending.marketId, pending.category, { skipSlideAnim: isUpcomingTarget })) {
       pendingCategoryScrollRef.current = null;
     }
@@ -5345,7 +5356,6 @@ const App: React.FC = () => {
     visibleDetailCount,
     activeMarketId,
     activeMarketFullOrderedProducts,
-    activeMarketCategoriesWithCounts,
     performCategoryScrollAndAnimate,
   ]);
 
@@ -5708,70 +5718,66 @@ const App: React.FC = () => {
                     </div>
                   </div>
 
-                  {/* Right: Admin buttons + View Mode Toggle */}
-                  <div className="flex items-center gap-1 sm:gap-2 shrink-0">
-                    {isAdmin && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAdminSortByDiscount(prev => !prev);
-                            setVisibleDetailCount(24);
-                          }}
-                          className={`flex items-center gap-1 px-2 py-1 rounded-lg font-bold text-[11px] sm:text-xs border transition-all cursor-pointer active:scale-95 ${
-                            adminSortByDiscount
-                              ? 'bg-emerald-600 text-white border-emerald-700 shadow-xs'
-                              : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
-                          }`}
-                          title="Məhsulları ən yüksək endirim faizinə görə sırala"
-                        >
-                          <Percent className="w-3.5 h-3.5" />
-                          <span className="sm:hidden">Endirim</span>
-                          <span className="hidden sm:inline">Ən yüksək endirim</span>
-                        </button>
-                        <button 
-                          onClick={() => { setActiveMarketId(activeMarketObj.id); handleAddProductManually(); }} 
-                          className="flex items-center gap-1 px-2 py-1 rounded-lg font-bold text-[11px] sm:text-xs bg-gray-100 text-gray-700 hover:bg-gray-200 transition-all"
-                        >
-                          <Plus className="w-3.5 h-3.5" /> <span className="hidden md:inline">Əllə Əlavə et</span>
-                        </button>
-                        <button 
-                          onClick={() => { setActiveMarketId(activeMarketObj.id); setIsScannerOpen(true); }} 
-                          className={`flex items-center gap-1 px-2 py-1 rounded-lg font-bold text-[11px] sm:text-xs shadow-2xs transition-all bg-${activeMarketObj.themeColor || 'green'}-600 hover:bg-${activeMarketObj.themeColor || 'green'}-700 text-white active:scale-95`}
-                        >
-                          <RefreshCw className={`w-3.5 h-3.5 ${isStreaming && activeMarketId === activeMarketObj.id ? 'animate-spin' : ''}`} /> <span className="hidden md:inline">Kataloqu Yenilə</span>
-                        </button>
-                      </>
-                    )}
+                  {/* Right: View Mode Toggle (3-lü / 2-li) + Admin buttons */}
+                  {(isAdmin || !isSearchViewActive) && (
+                    <div className="relative flex items-center gap-1 sm:gap-2 shrink-0">
+                      {!isSearchViewActive && (
+                        <div className="flex items-center bg-white/80 p-0.5 rounded-lg border border-gray-200/90 shrink-0" role="group" aria-label="Görünüş rejimi">
+                          <button
+                            type="button"
+                            onClick={() => handleChangeProductViewMode('grid')}
+                            className={`p-1 sm:p-1.5 rounded-md transition-colors cursor-pointer ${productViewMode === 'grid' ? 'bg-emerald-50 text-emerald-600 shadow-2xs' : 'text-gray-500 hover:text-gray-700'}`}
+                            title="3-lü cərgə"
+                          >
+                            <Grid3x3 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleChangeProductViewMode('two')}
+                            className={`p-1 sm:p-1.5 rounded-md transition-colors cursor-pointer ${productViewMode === 'two' ? 'bg-emerald-50 text-emerald-600 shadow-2xs' : 'text-gray-500 hover:text-gray-700'}`}
+                            title="2-li cərgə"
+                          >
+                            <Grid2x2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                          </button>
+                        </div>
+                      )}
 
-                    {/* View Mode Toggle: 3-column Grid (default) vs 2-column Grid */}
-                    <div className="flex items-center bg-gray-100 p-0.5 rounded-lg border border-gray-200/80 shrink-0" role="group" aria-label="Görünüş rejimi">
-                      <button
-                        type="button"
-                        onClick={() => handleChangeProductViewMode('grid')}
-                        className={`p-1 sm:p-1.5 rounded-md transition-all cursor-pointer ${
-                          productViewMode === 'grid'
-                            ? 'bg-white text-emerald-600 shadow-2xs'
-                            : 'text-gray-500 hover:text-gray-700'
-                        }`}
-                        title="3-lü cərgə"
-                      >
-                        <Grid3x3 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleChangeProductViewMode('two')}
-                        className={`p-1 sm:p-1.5 rounded-md transition-all cursor-pointer ${
-                          productViewMode === 'two'
-                            ? 'bg-white text-emerald-600 shadow-2xs'
-                            : 'text-gray-500 hover:text-gray-700'
-                        }`}
-                        title="2-li cərgə"
-                      >
-                        <Grid2x2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                      </button>
+                      {isAdmin && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAdminSortByDiscount(prev => !prev);
+                              setDetailStartOffset(0);
+                              setVisibleDetailCount(24);
+                            }}
+                            className={`flex items-center gap-1 px-2 py-1 rounded-lg font-bold text-[11px] sm:text-xs border transition-all cursor-pointer active:scale-95 ${
+                              adminSortByDiscount
+                                ? 'bg-emerald-600 text-white border-emerald-700 shadow-xs'
+                                : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                            }`}
+                            title="Məhsulları ən yüksək endirim faizinə görə sırala"
+                          >
+                            <Percent className="w-3.5 h-3.5" />
+                            <span className="sm:hidden">Endirim</span>
+                            <span className="hidden sm:inline">Ən yüksək endirim</span>
+                          </button>
+                          <button 
+                            onClick={() => { setActiveMarketId(activeMarketObj.id); handleAddProductManually(); }} 
+                            className="flex items-center gap-1 px-2 py-1 rounded-lg font-bold text-[11px] sm:text-xs bg-gray-100 text-gray-700 hover:bg-gray-200 transition-all"
+                          >
+                            <Plus className="w-3.5 h-3.5" /> <span className="hidden md:inline">Əllə Əlavə et</span>
+                          </button>
+                          <button 
+                            onClick={() => { setActiveMarketId(activeMarketObj.id); setIsScannerOpen(true); }} 
+                            className={`flex items-center gap-1 px-2 py-1 rounded-lg font-bold text-[11px] sm:text-xs shadow-2xs transition-all bg-${activeMarketObj.themeColor || 'green'}-600 hover:bg-${activeMarketObj.themeColor || 'green'}-700 text-white active:scale-95`}
+                          >
+                            <RefreshCw className={`w-3.5 h-3.5 ${isStreaming && activeMarketId === activeMarketObj.id ? 'animate-spin' : ''}`} /> <span className="hidden md:inline">Kataloqu Yenilə</span>
+                          </button>
+                        </>
+                      )}
                     </div>
-                  </div>
+                  )}
                 </div>
               </div>
             </>
@@ -5935,20 +5941,21 @@ const App: React.FC = () => {
                          {favorites.map((product, index) => {
                             const market = displayMarkets.find(m => m.id === product.marketId);
                             const marketName = market?.name || 'Naməlum Market';
-                            const hasCheaper = market ? checkForCheaperAlternative(product, market.id) : false;
+                            const cheaperAlt = market ? getCheaperAlternative(product, market.id) : null;
                             return (
                               <div key={`${product.marketId}-${product.productName}-${index}`} className="relative h-full">
                                  <div className="absolute top-0 left-0 right-0 bg-gray-900/5 text-[10px] font-bold text-center py-0.5 rounded-t-xl z-0 text-gray-500 truncate px-2">{marketName}</div>
                                  <div className="pt-4 h-full">
                                     <ProductCard 
-                                      product={product}
+                                      product={product} 
                                       accentColor={market?.themeColor || 'gray'}
                                       catalogEndDate={market?.catalogs?.[0]?.endDate}
                                       isAdmin={isAdmin}
                                       variant="compact"
                                       isListMode={false}
                                       isThreeColMobile={false}
-                                      hasCheaperAlternative={hasCheaper}
+                                      hasCheaperAlternative={Boolean(cheaperAlt)}
+                                      cheaperAlternative={cheaperAlt}
                                       onClick={() => {
                                         if (!isAdmin) {
                                           const favList = favorites.map(f => {
@@ -6187,6 +6194,10 @@ const App: React.FC = () => {
                               ? matchedActiveIdx
                               : Math.min(searchFloorMarketIdx, Math.max(0, filteredMarketData.length - 1));
                           const effectiveActiveId = filteredMarketData[effectiveActiveIdx]?.id;
+                          const isSearchPending =
+                            isSearching ||
+                            (searchQuery.trim().length >= 2 && searchQuery.trim() !== debouncedSearchQuery.trim());
+                          const displayedQueryText = (isSearchPending ? searchQuery : debouncedSearchQuery).trim();
 
                           return (
                             <>
@@ -6194,11 +6205,11 @@ const App: React.FC = () => {
                                 ref={searchTopBarRef}
                                 style={{ top: `${stickyHeaderHeight}px` }}
                                 className={`sticky z-30 -mx-2.5 sm:-mx-6 lg:-mx-8 bg-gray-100/95 backdrop-blur-md border-t border-gray-200/70 pt-2 transition-[top] duration-150 ${
-                                  filteredMarketData.length > 0 ? 'pb-0 space-y-1.5' : 'pb-2 border-b border-gray-200/90'
+                                  !isSearchPending && filteredMarketData.length > 0 ? 'pb-0 space-y-1.5' : 'pb-2 border-b border-gray-200/90'
                                 }`}
                               >
                                 <div className="px-2.5 sm:px-6 lg:px-8 flex items-center justify-between gap-2">
-                                  {debouncedSearchQuery.trim().length > 0 ? (
+                                  {displayedQueryText.length > 0 ? (
                                       <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
                                         <button
                                           type="button"
@@ -6228,19 +6239,23 @@ const App: React.FC = () => {
                                         <div className="flex items-center gap-1.5 min-w-0">
                                           <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-600 shrink-0" />
                                           <span className="text-xs sm:text-sm font-bold text-gray-900 truncate">
-                                            {debouncedSearchQuery}
+                                            {displayedQueryText}
                                           </span>
-                                          <span className="inline-flex items-center text-[11px] sm:text-xs font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200/90 px-2 py-0.5 rounded-full shrink-0 tabular-nums leading-none">
-                                            {totalSearchResultsCount} nəticə
-                                          </span>
+                                          {!isSearchPending && (
+                                            <span className="inline-flex items-center text-[11px] sm:text-xs font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200/90 px-2 py-0.5 rounded-full shrink-0 tabular-nums leading-none">
+                                              {totalSearchResultsCount} nəticə
+                                            </span>
+                                          )}
                                         </div>
                                       </div>
                                     ) : (
                                       <div className="flex items-center gap-1.5 min-w-0">
                                         <span className="text-xs sm:text-sm font-bold text-gray-700">Nəticələr</span>
-                                        <span className="inline-flex items-center text-[11px] sm:text-xs font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200/90 px-2 py-0.5 rounded-full shrink-0 tabular-nums leading-none">
-                                          {totalSearchResultsCount} nəticə
-                                        </span>
+                                        {!isSearchPending && (
+                                          <span className="inline-flex items-center text-[11px] sm:text-xs font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200/90 px-2 py-0.5 rounded-full shrink-0 tabular-nums leading-none">
+                                            {totalSearchResultsCount} nəticə
+                                          </span>
+                                        )}
                                       </div>
                                     )}
 
@@ -6264,7 +6279,7 @@ const App: React.FC = () => {
                                   </div>
                                 </div>
 
-                                {filteredMarketData.length > 0 && (
+                                {!isSearchPending && filteredMarketData.length > 0 && (
                                   <div
                                     ref={searchChipsRowRef}
                                     style={{ boxShadow: 'inset 0 -1px 0 0 rgba(209, 213, 219, 0.9)' }}
@@ -6341,16 +6356,15 @@ const App: React.FC = () => {
                               )}
 
                               <div className="pt-2.5 sm:pt-3">
-                                {filteredMarketData.length === 0 ? (
-                                  searchQuery.trim() !== debouncedSearchQuery.trim() ? (
-                                    <div className="flex flex-col items-center justify-center py-20 px-4 select-none">
-                                      <div className="relative flex items-center justify-center">
-                                        <div className="absolute inset-0 bg-emerald-100 rounded-full blur-md opacity-70 animate-pulse" />
-                                        <ShoppingCart className="relative w-8 h-8 text-emerald-600 animate-spin" strokeWidth={1.8} />
-                                      </div>
-                                      <span className="mt-2.5 text-xs font-bold text-gray-500 animate-pulse">Məhsullar yüklənir...</span>
+                                {isSearchPending ? (
+                                  <div className="flex flex-col items-center justify-center py-20 px-4 select-none">
+                                    <div className="relative flex items-center justify-center">
+                                      <div className="absolute inset-0 bg-emerald-100 rounded-full blur-md opacity-70 animate-pulse" />
+                                      <ShoppingCart className="relative w-10 h-10 text-emerald-600 animate-spin" strokeWidth={1.8} />
                                     </div>
-                                  ) : (
+                                    <span className="mt-2.5 text-xs sm:text-sm font-bold text-gray-500 animate-pulse">Məhsullar axtarılır...</span>
+                                  </div>
+                                ) : filteredMarketData.length === 0 ? (
                                     <div className="flex items-center justify-center py-16 px-4">
                                       <div className="text-center py-12 px-6 bg-gray-50/80 rounded-2xl border border-gray-200/80 max-w-sm w-full">
                                         <Search className="w-10 h-10 text-gray-300 mx-auto mb-3" />
@@ -6358,7 +6372,6 @@ const App: React.FC = () => {
                                         <p className="text-xs text-gray-400 mt-1">Başqa açar söz yoxlayın</p>
                                       </div>
                                     </div>
-                                  )
                                 ) : (
                                       <div
                                         ref={searchListScrollRef}
@@ -7199,28 +7212,35 @@ const App: React.FC = () => {
                           const mktCatalogs = mkt.catalogs || [];
                           const selectedCatId = activeCatalogByMarket[mkt.id] || (mktCatalogs[0]?.id || null);
                           const mktCatalog = mktCatalogs.find(c => c.id === selectedCatId) || (mktCatalogs.length > 0 ? mktCatalogs[0] : null);
-                          const mktProducts = mktCatalog ? mktCatalog.products : (mkt.products || []);
                           const isDiscountSorted = isAdmin && adminSortByDiscount;
-                          const mktFilteredProducts = isDiscountSorted
-                            ? [...activeMarketFilteredProducts].sort((a, b) => {
-                                const sa = getProductDiscountSortScore(a);
-                                const sb = getProductDiscountSortScore(b);
-                                if (Math.abs(sb.pct - sa.pct) > 0.01) return sb.pct - sa.pct;
-                                if (Math.abs(sb.diff - sa.diff) > 0.01) return sb.diff - sa.diff;
-                                return 0;
-                              })
-                            : activeMarketFullOrderedProducts;
                           const mktAccent = mkt.themeColor || 'green';
 
+                          const mktProducts = mktCatalog ? (mktCatalog.products || []) : (mkt.products || []);
                           const allCategoriesWithCounts = activeMarketCategoriesWithCounts;
                           const effectiveHasCategories = activeMarketHasCategories && !isDiscountSorted;
-                          const categoryColorIndexMap = activeMarketCategoryColorIndexMap;
 
-                          const orderedForDisplay = effectiveHasCategories ? activeMarketFullOrderedProducts : mktFilteredProducts;
-                          const clampedStartOffset = Math.min(detailStartOffset, Math.max(0, orderedForDisplay.length - 1));
-                          const displayedProducts = orderedForDisplay.slice(clampedStartOffset, visibleDetailCount);
-                          const hasMoreAbove = clampedStartOffset > 0;
-                          const hasMore = visibleDetailCount < orderedForDisplay.length;
+                          const orderedForDisplay = effectiveHasCategories
+                            ? activeMarketFullOrderedProducts
+                            : (isDiscountSorted
+                                ? [...activeMarketFilteredProducts].sort((a, b) => {
+                                    const sa = getProductDiscountSortScore(a);
+                                    const sb = getProductDiscountSortScore(b);
+                                    if (Math.abs(sb.pct - sa.pct) > 0.01) return sb.pct - sa.pct;
+                                    if (Math.abs(sb.diff - sa.diff) > 0.01) return sb.diff - sa.diff;
+                                    return 0;
+                                  })
+                                : activeMarketFullOrderedProducts);
+
+                          const safeOffset = orderedForDisplay.length > 0
+                            ? Math.min(detailStartOffset, orderedForDisplay.length - 1)
+                            : 0;
+                          const slicedOrdered = orderedForDisplay.slice(safeOffset, safeOffset + visibleDetailCount);
+                          const hasMoreAbove = safeOffset > 0;
+                          const hasMore = safeOffset + visibleDetailCount < orderedForDisplay.length;
+
+                          const gridClassName = productViewMode === 'grid'
+                            ? 'grid grid-cols-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-1.5 sm:gap-3.5 md:gap-4'
+                            : 'grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2 sm:gap-3.5 md:gap-4';
 
                           const openProductInMarketModal = (product: DiscountProduct) => {
                             if (isAdmin) return;
@@ -7245,27 +7265,123 @@ const App: React.FC = () => {
                             scrollToActiveCategorySection(categoryName);
                           };
 
-                          // Grouping by category (all categories stay visible, with 'Sabahkı Endirimlər' last)
-                          const groupedProductsByCategory: { category: string; products: { product: DiscountProduct; originalIndex: number; orderedIdx: number }[] }[] = [];
+                          const renderMarketProductCard = (product: DiscountProduct, orderedIdx: number) => {
+                            const isUpProd = Boolean((product as any)._isUpcoming);
+                            const rawIdx = isUpProd ? -1 : mktProducts.indexOf(product);
+                            const originalIndex = rawIdx >= 0 ? rawIdx : orderedIdx;
+                            const cheaperAlt = !isUpProd ? getCheaperAlternative(product, mkt.id) : null;
+                            return (
+                              <div
+                                key={`${mkt.id}-${isUpProd ? `up-${orderedIdx}` : originalIndex}-${product.productName}`}
+                                data-ordered-idx={orderedIdx}
+                                className="animate-[fadeIn_0.24s_ease-out]"
+                              >
+                                <ProductCard 
+                                  product={product} 
+                                  accentColor={mktAccent} 
+                                  catalogEndDate={mktCatalog?.endDate}
+                                  isAdmin={isAdmin} 
+                                  variant="compact"
+                                  isListMode={false}
+                                  isThreeColMobile={productViewMode === 'grid'}
+                                  hasCheaperAlternative={Boolean(cheaperAlt)}
+                                  cheaperAlternative={cheaperAlt}
+                                  onClick={() => openProductInMarketModal(product)} 
+                                  onEdit={() => {
+                                    const upcomingEditId = (product as any)._upcomingCampaignId || (product as any)._dueUpcomingCampaignId;
+                                    if (upcomingEditId) {
+                                      setAdManagerInitialTab('upcoming');
+                                      setAdManagerEditId(upcomingEditId);
+                                      setIsFeaturedAdModalOpen(true);
+                                      return;
+                                    }
+                                    setActiveMarketId(mkt.id);
+                                    setProductToEdit({ product, index: originalIndex, catalogId: selectedCatId || undefined });
+                                  }} 
+                                  isFavorite={isFavorite(product.productName || '', mkt.id)} 
+                                  onToggleFavorite={() => toggleFavorite(product, mkt.id)} 
+                                  onExportInstagram={isAdmin ? () => exportGeneralProductPosterPng(product, mkt, mktCatalog?.endDate) : undefined}
+                                />
+                              </div>
+                            );
+                          };
+
+                          const groupedCategorySections: Array<{
+                            category: string;
+                            isUpcoming: boolean;
+                            colorIdx: number;
+                            catTotalCount: number;
+                            items: Array<{ product: DiscountProduct; orderedIdx: number }>;
+                          }> = [];
                           if (effectiveHasCategories) {
-                            const catMap = new Map<string, { category: string; products: { product: DiscountProduct; originalIndex: number; orderedIdx: number }[] }>();
-                            displayedProducts.forEach((product, sliceIdx) => {
-                              const cat = (product as any)._isUpcoming
-                                ? UPCOMING_CATEGORY_NAME
-                                : ((product.category || 'Digər').trim() || 'Digər');
-                              if (!catMap.has(cat)) {
-                                const newGroup = { category: cat, products: [] };
-                                catMap.set(cat, newGroup);
-                                groupedProductsByCategory.push(newGroup);
+                            slicedOrdered.forEach((product, localIdx) => {
+                              const orderedIdx = safeOffset + localIdx;
+                              const isUpcoming = Boolean((product as any)._isUpcoming);
+                              const category = isUpcoming ? UPCOMING_CATEGORY_NAME : ((product.category || 'Digər').trim() || 'Digər');
+                              const lastSection = groupedCategorySections[groupedCategorySections.length - 1];
+                              if (lastSection && lastSection.category === category) {
+                                lastSection.items.push({ product, orderedIdx });
+                              } else {
+                                const colorIdx = activeMarketCategoryColorIndexMap.get(category) ?? 0;
+                                const catTotalCount = allCategoriesWithCounts.find(c => c.name === category)?.count ?? 0;
+                                groupedCategorySections.push({
+                                  category,
+                                  isUpcoming,
+                                  colorIdx,
+                                  catTotalCount,
+                                  items: [{ product, orderedIdx }],
+                                });
                               }
-                              const rawIdx = (product as any)._isUpcoming ? -1 : mktProducts.indexOf(product);
-                              catMap.get(cat)!.products.push({
-                                product,
-                                originalIndex: rawIdx >= 0 ? rawIdx : 0,
-                                orderedIdx: clampedStartOffset + sliceIdx,
-                              });
                             });
                           }
+
+                          const renderQuickSearchRow = (keyPrefix: string) => (
+                            <div className="flex items-center gap-2 px-0.5">
+                              <button
+                                type="button"
+                                onClick={() => setOpenSearchTrigger(prev => prev + 1)}
+                                className="inline-flex items-center justify-center w-7 h-7 sm:w-[30px] sm:h-[30px] p-0 bg-transparent border-0 text-black hover:opacity-75 active:scale-90 transition-all cursor-pointer shrink-0"
+                                title="Məhsul axtar"
+                                aria-label="Məhsul axtar"
+                              >
+                                <Search className="w-[18px] h-[18px] sm:w-5 sm:h-5 stroke-[2.4]" />
+                              </button>
+                              <div className="flex-1 min-w-0 flex items-center gap-1.5 sm:gap-2 overflow-x-auto scrollbar-hide touch-pan-x py-0.5">
+                                {recentSearches.map((term, idx) => {
+                                  const tagColor = CATEGORY_TAG_COLORS[idx % CATEGORY_TAG_COLORS.length] || CATEGORY_TAG_COLORS[0];
+                                  const displayLabel = formatSearchChipLabel(term);
+                                  return (
+                                    <div
+                                      key={`${keyPrefix}-${mkt.id}-${term}-${idx}`}
+                                      className={`inline-flex items-center rounded-lg border text-xs sm:text-[13px] font-bold transition-all select-none shadow-2xs shrink-0 ${tagColor.chip}`}
+                                    >
+                                      <button
+                                        type="button"
+                                        onClick={() => handleQuickSearch(term)}
+                                        title={term}
+                                        className="inline-flex items-center gap-1.5 pl-2.5 pr-1 py-1.5 cursor-pointer active:scale-95"
+                                      >
+                                        <Clock className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                                        <span className="leading-none whitespace-nowrap">{displayLabel}</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          removeRecentSearch(term);
+                                        }}
+                                        title={`"${term}" axtarışını sil`}
+                                        aria-label={`"${term}" axtarışını sil`}
+                                        className="inline-flex items-center justify-center w-5 h-5 mr-1 rounded-md opacity-70 hover:opacity-100 hover:bg-black/10 active:scale-90 transition-all cursor-pointer shrink-0"
+                                      >
+                                        <X className="w-3 h-3 stroke-[2.5]" />
+                                      </button>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          );
 
                           return (
                             <div 
@@ -7310,16 +7426,15 @@ const App: React.FC = () => {
                               )}
 
                               {/* Products Grid for this market */}
-                              {displayedProducts.length > 0 ? (
+                              {slicedOrdered.length > 0 ? (
                                 effectiveHasCategories ? (
-                                    /* Grouped by Categories View (Wrapping hashtag chips at top + compact sticky category indicator bar on scroll) */
-                                    <div className="space-y-5 sm:space-y-7 relative">
+                                    /* Grouped by Categories View (Wrapping hashtag chips at top + Quick-Search + Flat Product Grid per category) */
+                                    <div className="space-y-4 sm:space-y-6 relative">
                                       <div className="space-y-2.5">
-                                        {/* Wrapping Category Pills (side-by-side, wraps onto next line, no horizontal scroll) */}
                                         <div ref={topCategoryPillsRef} className="flex flex-wrap items-center gap-1.5 sm:gap-2 pb-1">
                                           {allCategoriesWithCounts.map((cat) => {
                                             const isUpcomingCat = cat.name === UPCOMING_CATEGORY_NAME;
-                                            const colorIdx = categoryColorIndexMap.get(cat.name) ?? 0;
+                                            const colorIdx = activeMarketCategoryColorIndexMap.get(cat.name) ?? 0;
                                             const tagColor = CATEGORY_TAG_COLORS[colorIdx];
                                             return (
                                               <button
@@ -7346,81 +7461,34 @@ const App: React.FC = () => {
                                           })}
                                         </div>
 
-                                        {/* Quick-Search Row below categories (matching homepage) */}
-                                        <div className="flex items-center gap-2 px-0.5">
-                                          <button
-                                            type="button"
-                                            onClick={() => setOpenSearchTrigger(prev => prev + 1)}
-                                            className="inline-flex items-center justify-center w-7 h-7 sm:w-[30px] sm:h-[30px] p-0 bg-transparent border-0 text-black hover:opacity-75 active:scale-90 transition-all cursor-pointer shrink-0"
-                                            title="Məhsul axtar"
-                                            aria-label="Məhsul axtar"
-                                          >
-                                            <Search className="w-[18px] h-[18px] sm:w-5 sm:h-5 stroke-[2.4]" />
-                                          </button>
-                                          <div className="flex-1 min-w-0 flex items-center gap-1.5 sm:gap-2 overflow-x-auto scrollbar-hide touch-pan-x py-0.5">
-                                            {recentSearches.map((term, idx) => {
-                                              const tagColor = CATEGORY_TAG_COLORS[idx % CATEGORY_TAG_COLORS.length] || CATEGORY_TAG_COLORS[0];
-                                              const displayLabel = formatSearchChipLabel(term);
-                                              return (
-                                                <div
-                                                  key={`mkt-${mkt.id}-${term}-${idx}`}
-                                                  className={`inline-flex items-center rounded-lg border text-xs sm:text-[13px] font-bold transition-all select-none shadow-2xs shrink-0 ${tagColor.chip}`}
-                                                >
-                                                  <button
-                                                    type="button"
-                                                    onClick={() => handleQuickSearch(term)}
-                                                    title={term}
-                                                    className="inline-flex items-center gap-1.5 pl-2.5 pr-1 py-1.5 cursor-pointer active:scale-95"
-                                                  >
-                                                    <Clock className="w-3.5 h-3.5 shrink-0 opacity-80" />
-                                                    <span className="leading-none whitespace-nowrap">{displayLabel}</span>
-                                                  </button>
-                                                  <button
-                                                    type="button"
-                                                    onClick={(e) => {
-                                                      e.stopPropagation();
-                                                      removeRecentSearch(term);
-                                                    }}
-                                                    title={`"${term}" axtarışını sil`}
-                                                    aria-label={`"${term}" axtarışını sil`}
-                                                    className="inline-flex items-center justify-center w-5 h-5 mr-1 rounded-md opacity-70 hover:opacity-100 hover:bg-black/10 active:scale-90 transition-all cursor-pointer shrink-0"
-                                                  >
-                                                    <X className="w-3 h-3 stroke-[2.5]" />
-                                                  </button>
-                                                </div>
-                                              );
-                                            })}
-                                          </div>
-                                        </div>
+                                        {renderQuickSearchRow('mkt')}
                                       </div>
 
                                       {hasMoreAbove && (
-                                        <div
-                                          ref={loadMoreTopSentinelRef}
-                                          onClick={() => handleLoadMoreUpward(true)}
-                                          className="py-3 flex flex-col items-center justify-center cursor-pointer select-none"
-                                        >
-                                          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-50 border border-emerald-200/80 text-emerald-700 text-[11px] sm:text-xs font-bold shadow-2xs">
-                                            <ShoppingCart className="w-4 h-4 text-emerald-600 animate-spin shrink-0" strokeWidth={2} />
-                                            <span>Əvvəlki məhsullar yüklənir...</span>
-                                          </div>
+                                        <div ref={loadMoreTopSentinelRef} className="pt-1 pb-2 flex justify-center">
+                                          <button
+                                            type="button"
+                                            onClick={() => handleLoadMoreUpward(true)}
+                                            className="w-full py-2 px-4 rounded-xl bg-gray-50 hover:bg-emerald-50 border border-gray-200 hover:border-emerald-200 text-xs font-bold text-gray-700 hover:text-emerald-700 flex items-center justify-center gap-1.5 transition-colors cursor-pointer active:scale-[0.99] select-none"
+                                          >
+                                            <ArrowUp className="w-3.5 h-3.5 shrink-0" />
+                                            <span>Əvvəlki məhsulları göstər ({safeOffset})</span>
+                                          </button>
                                         </div>
                                       )}
 
-                                      {groupedProductsByCategory.map((group, groupIdx) => {
-                                        const isUpcomingGroup = group.category === UPCOMING_CATEGORY_NAME;
-                                        const catColorIdx = categoryColorIndexMap.get(group.category) ?? 0;
-                                        const tagColor = CATEGORY_TAG_COLORS[catColorIdx] || CATEGORY_TAG_COLORS[0];
-                                        const catTotalCount = allCategoriesWithCounts.find(c => c.name === group.category)?.count ?? group.products.length;
+                                      {groupedCategorySections.map((group, groupIdx) => {
+                                        const isUpcomingGroup = group.isUpcoming;
+                                        const tagColor = CATEGORY_TAG_COLORS[group.colorIdx] || CATEGORY_TAG_COLORS[0];
                                         return (
                                           <div
                                             key={group.category}
                                             id={`category-section-${mkt.id}-${encodeURIComponent(group.category)}`}
                                             data-category-section="true"
                                             data-category-name={group.category}
-                                            data-category-count={catTotalCount}
-                                            data-category-color-idx={catColorIdx}
-                                            className={`space-y-2.5 sm:space-y-3 ${groupIdx > 0 ? 'pt-3.5 border-t border-gray-100' : ''}`}
+                                            data-category-count={group.catTotalCount || group.items.length}
+                                            data-category-color-idx={group.colorIdx}
+                                            className={`space-y-3 sm:space-y-4 ${groupIdx > 0 ? 'pt-3.5 border-t border-gray-100' : ''}`}
                                           >
                                             {isUpcomingGroup ? (
                                               <div className="flex items-center justify-start">
@@ -7428,125 +7496,47 @@ const App: React.FC = () => {
                                                   <Clock className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
                                                   <span>{group.category}</span>
                                                   <span className="text-[10px] sm:text-xs font-black px-1.5 py-0.5 leading-none rounded-md bg-emerald-600 text-white tabular-nums">
-                                                    {catTotalCount}
+                                                    {group.catTotalCount || group.items.length}
                                                   </span>
                                                 </div>
                                               </div>
                                             ) : (
-                                              (hasMoreAbove || groupIdx > 0) && (
+                                              (groupIdx > 0 || safeOffset > 0) && (
                                                 <div className="flex items-center justify-start">
                                                   <div className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs sm:text-sm font-extrabold shadow-2xs select-none ${tagColor.chip}`}>
                                                     <span>{group.category}</span>
                                                     <span className={`text-[10px] sm:text-xs font-black px-1.5 py-0.5 leading-none rounded-md ${tagColor.count}`}>
-                                                      {catTotalCount}
+                                                      {group.catTotalCount || group.items.length}
                                                     </span>
                                                   </div>
                                                 </div>
                                               )
                                             )}
 
-                                            <div className={productViewMode === 'grid' ? 'grid grid-cols-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-1.5 sm:gap-3.5 md:gap-4' : 'grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2 sm:gap-3.5 md:gap-4'}>
-                                              {group.products.map(({ product, originalIndex, orderedIdx }) => {
-                                                const isUpProd = Boolean((product as any)._isUpcoming);
-                                                return (
-                                                  <div
-                                                    key={`${mkt.id}-${isUpProd ? `up-${orderedIdx}` : originalIndex}-${product.productName}`}
-                                                    data-ordered-idx={orderedIdx}
-                                                    className="animate-[fadeIn_0.24s_ease-out]"
-                                                  >
-                                                    <ProductCard 
-                                                      product={product} 
-                                                      accentColor={mktAccent} 
-                                                      catalogEndDate={mktCatalog?.endDate}
-                                                      isAdmin={isAdmin} 
-                                                      variant="compact"
-                                                      isListMode={false}
-                                                      isThreeColMobile={productViewMode === 'grid'}
-                                                      hasCheaperAlternative={!isUpProd && checkForCheaperAlternative(product, mkt.id)} 
-                                                      onClick={() => openProductInMarketModal(product)} 
-                                                      onEdit={() => {
-                                                        const upcomingEditId = (product as any)._upcomingCampaignId || (product as any)._dueUpcomingCampaignId;
-                                                        if (upcomingEditId) {
-                                                          setAdManagerInitialTab('upcoming');
-                                                          setAdManagerEditId(upcomingEditId);
-                                                          setIsFeaturedAdModalOpen(true);
-                                                          return;
-                                                        }
-                                                        setActiveMarketId(mkt.id);
-                                                        setProductToEdit({ product, index: originalIndex, catalogId: selectedCatId || undefined });
-                                                      }} 
-                                                      isFavorite={isFavorite(product.productName || '', mkt.id)} 
-                                                      onToggleFavorite={() => toggleFavorite(product, mkt.id)} 
-                                                      onExportInstagram={isAdmin ? () => exportGeneralProductPosterPng(product, mkt, mktCatalog?.endDate) : undefined}
-                                                    />
-                                                  </div>
-                                                );
-                                              })}
+                                            <div className={gridClassName}>
+                                              {group.items.map(({ product, orderedIdx }) => renderMarketProductCard(product, orderedIdx))}
                                             </div>
                                           </div>
                                         );
                                       })}
                                     </div>
                                 ) : (
-                                  <div className="space-y-3">
-                                    {/* Quick-Search Row in uncategorized market view */}
-                                    <div className="flex items-center gap-2 px-0.5">
-                                      <button
-                                        type="button"
-                                        onClick={() => setOpenSearchTrigger(prev => prev + 1)}
-                                        className="inline-flex items-center justify-center w-7 h-7 sm:w-[30px] sm:h-[30px] p-0 bg-transparent border-0 text-black hover:opacity-75 active:scale-90 transition-all cursor-pointer shrink-0"
-                                        title="Məhsul axtar"
-                                        aria-label="Məhsul axtar"
-                                      >
-                                        <Search className="w-[18px] h-[18px] sm:w-5 sm:h-5 stroke-[2.4]" />
-                                      </button>
-                                      <div className="flex-1 min-w-0 flex items-center gap-1.5 sm:gap-2 overflow-x-auto scrollbar-hide touch-pan-x py-0.5">
-                                        {recentSearches.map((term, idx) => {
-                                          const tagColor = CATEGORY_TAG_COLORS[idx % CATEGORY_TAG_COLORS.length] || CATEGORY_TAG_COLORS[0];
-                                          const displayLabel = formatSearchChipLabel(term);
-                                          return (
-                                            <div
-                                              key={`mkt-nocat-${mkt.id}-${term}-${idx}`}
-                                              className={`inline-flex items-center rounded-lg border text-xs sm:text-[13px] font-bold transition-all select-none shadow-2xs shrink-0 ${tagColor.chip}`}
-                                            >
-                                              <button
-                                                type="button"
-                                                onClick={() => handleQuickSearch(term)}
-                                                title={term}
-                                                className="inline-flex items-center gap-1.5 pl-2.5 pr-1 py-1.5 cursor-pointer active:scale-95"
-                                              >
-                                                <Clock className="w-3.5 h-3.5 shrink-0 opacity-80" />
-                                                <span className="leading-none whitespace-nowrap">{displayLabel}</span>
-                                              </button>
-                                              <button
-                                                type="button"
-                                                onClick={(e) => {
-                                                  e.stopPropagation();
-                                                  removeRecentSearch(term);
-                                                }}
-                                                title={`"${term}" axtarışını sil`}
-                                                aria-label={`"${term}" axtarışını sil`}
-                                                className="inline-flex items-center justify-center w-5 h-5 mr-1 rounded-md opacity-70 hover:opacity-100 hover:bg-black/10 active:scale-90 transition-all cursor-pointer shrink-0"
-                                              >
-                                                <X className="w-3 h-3 stroke-[2.5]" />
-                                              </button>
-                                            </div>
-                                          );
-                                        })}
-                                      </div>
-                                    </div>
+                                  <div className="space-y-2.5 sm:space-y-3">
+                                    {renderQuickSearchRow('mkt-nocat')}
+
                                     {hasMoreAbove && (
-                                      <div
-                                        ref={loadMoreTopSentinelRef}
-                                        onClick={() => handleLoadMoreUpward(true)}
-                                        className="py-3 flex flex-col items-center justify-center cursor-pointer select-none"
-                                      >
-                                        <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-50 border border-emerald-200/80 text-emerald-700 text-[11px] sm:text-xs font-bold shadow-2xs">
-                                          <ShoppingCart className="w-4 h-4 text-emerald-600 animate-spin shrink-0" strokeWidth={2} />
-                                          <span>Əvvəlki məhsullar yüklənir...</span>
-                                        </div>
+                                      <div ref={loadMoreTopSentinelRef} className="pt-1 pb-2 flex justify-center">
+                                        <button
+                                          type="button"
+                                          onClick={() => handleLoadMoreUpward(true)}
+                                          className="w-full py-2 px-4 rounded-xl bg-gray-50 hover:bg-emerald-50 border border-gray-200 hover:border-emerald-200 text-xs font-bold text-gray-700 hover:text-emerald-700 flex items-center justify-center gap-1.5 transition-colors cursor-pointer active:scale-[0.99] select-none"
+                                        >
+                                          <ArrowUp className="w-3.5 h-3.5 shrink-0" />
+                                          <span>Əvvəlki məhsulları göstər ({safeOffset})</span>
+                                        </button>
                                       </div>
                                     )}
+
                                     {isDiscountSorted && (
                                       <div className="flex items-center justify-between bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 text-xs font-bold text-emerald-800">
                                         <span className="flex items-center gap-1.5">
@@ -7562,46 +7552,9 @@ const App: React.FC = () => {
                                         </button>
                                       </div>
                                     )}
-                                    <div className={productViewMode === 'grid' ? 'grid grid-cols-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-1.5 sm:gap-3.5 md:gap-4' : 'grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2 sm:gap-3.5 md:gap-4'}>
-                                      {displayedProducts.map((product, index) => {
-                                        const isUpProd = Boolean((product as any)._isUpcoming);
-                                        const rawIdx = isUpProd ? -1 : mktProducts.indexOf(product);
-                                        const resolvedIdx = rawIdx >= 0 ? rawIdx : index;
-                                        const orderedIdx = clampedStartOffset + index;
-                                        return (
-                                          <div
-                                            key={`${mkt.id}-${isUpProd ? `up-${orderedIdx}` : resolvedIdx}-${product.productName}`}
-                                            data-ordered-idx={orderedIdx}
-                                            className="animate-[fadeIn_0.24s_ease-out]"
-                                          >
-                                            <ProductCard 
-                                              product={product} 
-                                              accentColor={mktAccent} 
-                                              catalogEndDate={mktCatalog?.endDate}
-                                              isAdmin={isAdmin} 
-                                              variant="compact"
-                                              isListMode={false}
-                                              isThreeColMobile={productViewMode === 'grid'}
-                                              hasCheaperAlternative={!isUpProd && checkForCheaperAlternative(product, mkt.id)} 
-                                              onClick={() => openProductInMarketModal(product)} 
-                                              onEdit={() => {
-                                                const upcomingEditId = (product as any)._upcomingCampaignId || (product as any)._dueUpcomingCampaignId;
-                                                if (upcomingEditId) {
-                                                  setAdManagerInitialTab('upcoming');
-                                                  setAdManagerEditId(upcomingEditId);
-                                                  setIsFeaturedAdModalOpen(true);
-                                                  return;
-                                                }
-                                                setActiveMarketId(mkt.id);
-                                                setProductToEdit({ product, index: resolvedIdx, catalogId: selectedCatId || undefined });
-                                              }} 
-                                              isFavorite={isFavorite(product.productName || '', mkt.id)} 
-                                              onToggleFavorite={() => toggleFavorite(product, mkt.id)} 
-                                              onExportInstagram={isAdmin ? () => exportGeneralProductPosterPng(product, mkt, mktCatalog?.endDate) : undefined}
-                                            />
-                                          </div>
-                                        );
-                                      })}
+
+                                    <div className={gridClassName}>
+                                      {slicedOrdered.map((product, localIdx) => renderMarketProductCard(product, safeOffset + localIdx))}
                                     </div>
                                   </div>
                                 )
@@ -7624,7 +7577,7 @@ const App: React.FC = () => {
                               {hasMore && (
                                 <div
                                   ref={loadMoreSentinelRef}
-                                  onClick={() => setVisibleDetailCount(prev => prev + 18)}
+                                  onClick={() => setVisibleDetailCount(prev => prev + 24)}
                                   className="py-6 sm:py-8 flex flex-col items-center justify-center cursor-pointer select-none"
                                 >
                                   <div className="relative flex items-center justify-center">
@@ -7636,7 +7589,7 @@ const App: React.FC = () => {
                                   </span>
                                 </div>
                               )}
-                              {!hasMore && !hasMoreAbove && orderedForDisplay.length > 24 && (
+                              {!hasMore && orderedForDisplay.length > 24 && (
                                 <div className="py-6 text-center text-xs font-medium text-gray-400">
                                   Bütün {orderedForDisplay.length} məhsul göstərildi
                                 </div>
@@ -7713,7 +7666,7 @@ const App: React.FC = () => {
         <BottomSearchDock 
           searchQuery={searchQuery}
           onSearchChange={handleSearchQueryChange}
-          onSearchSubmit={() => recordRecentSearch(searchQuery, true)}
+          onSearchSubmit={handleImmediateSearchSubmit}
           showFavorites={showFavorites}
           onShowFavoritesChange={(active) => {
              if (active) {

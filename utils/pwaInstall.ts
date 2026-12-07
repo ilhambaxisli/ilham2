@@ -74,6 +74,16 @@ export function usePWAInstall() {
     // Ensure Service Worker is registered for all visitors so Chrome enables PWA installability
     void registerNotificationServiceWorker();
 
+    let lastSwUpdateCheckAt = Date.now();
+    const handleVisibilityUpdateCheck = () => {
+      if (document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      if (now - lastSwUpdateCheckAt < 5 * 60 * 1000) return;
+      lastSwUpdateCheckAt = now;
+      void registerNotificationServiceWorker().then((reg) => reg?.update().catch(() => undefined));
+    };
+    document.addEventListener('visibilitychange', handleVisibilityUpdateCheck);
+
     const standaloneNow = checkIsStandalone();
     setIsStandalone(standaloneNow);
     if (standaloneNow) {
@@ -124,6 +134,7 @@ export function usePWAInstall() {
     }
 
     return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityUpdateCheck);
       window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
       window.removeEventListener('appinstalled', handleAppInstalled);
       if (typeof mediaQuery.removeEventListener === 'function') {

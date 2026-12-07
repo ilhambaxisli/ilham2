@@ -1,4 +1,4 @@
-import React, { useRef, useEffect } from 'react';
+import React, { useRef, useEffect, useState } from 'react';
 import { Search, ShoppingBasket, X } from 'lucide-react';
 
 interface BottomSearchDockProps {
@@ -23,6 +23,7 @@ const BottomSearchDock: React.FC<BottomSearchDockProps> = ({
   blurOnClear = false
 }) => {
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const [keyboardBottomOffset, setKeyboardBottomOffset] = useState(0);
 
   // Focus center search bar when triggered externally (e.g. quick-search icon on Home)
   useEffect(() => {
@@ -33,11 +34,48 @@ const BottomSearchDock: React.FC<BottomSearchDockProps> = ({
     }
   }, [openSearchTrigger]);
 
+  // Keep fixed dock pinned flush above the mobile virtual keyboard even when scrolling down & back up
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let rafId: number | null = null;
+
+    const updateOffset = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        const vv = window.visualViewport;
+        if (!vv) {
+          setKeyboardBottomOffset(0);
+          return;
+        }
+        const nextOffset = Math.max(0, Math.round(window.innerHeight - (vv.height + vv.offsetTop)));
+        setKeyboardBottomOffset((prev) => (prev === nextOffset ? prev : nextOffset));
+      });
+    };
+
+    updateOffset();
+    const vv = window.visualViewport;
+    vv?.addEventListener('resize', updateOffset);
+    vv?.addEventListener('scroll', updateOffset);
+    window.addEventListener('resize', updateOffset);
+    window.addEventListener('scroll', updateOffset, { passive: true });
+    window.addEventListener('focusin', updateOffset);
+    window.addEventListener('focusout', updateOffset);
+
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      vv?.removeEventListener('resize', updateOffset);
+      vv?.removeEventListener('scroll', updateOffset);
+      window.removeEventListener('resize', updateOffset);
+      window.removeEventListener('scroll', updateOffset);
+      window.removeEventListener('focusin', updateOffset);
+      window.removeEventListener('focusout', updateOffset);
+    };
+  }, []);
+
   const handleRightSearchButtonClick = () => {
     if (searchQuery.trim().length >= 2) {
       onSearchSubmit?.();
-    }
-    if (document.activeElement === inputRef.current && searchQuery.trim().length > 0) {
       inputRef.current?.blur();
     } else {
       inputRef.current?.focus();
@@ -55,7 +93,10 @@ const BottomSearchDock: React.FC<BottomSearchDockProps> = ({
   const hasActiveSearch = searchQuery.trim().length > 0;
 
   return (
-    <div className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-gray-200/90 shadow-[0_-4px_25px_rgba(0,0,0,0.08)] transition-all">
+    <div
+      style={{ bottom: `${keyboardBottomOffset}px` }}
+      className="fixed left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-gray-200/90 shadow-[0_-4px_25px_rgba(0,0,0,0.08)]"
+    >
       <div className="max-w-3xl md:max-w-4xl mx-auto px-2.5 sm:px-6 py-2.5 sm:py-3">
         <div className="flex items-center gap-2 sm:gap-2.5 w-full">
           {/* Sol: Səbət ikonu (Seçilənlər) */}

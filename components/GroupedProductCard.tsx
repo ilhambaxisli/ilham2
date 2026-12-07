@@ -88,16 +88,78 @@ const GroupedProductCard: React.FC<GroupedProductCardProps> = ({
 
   const handleImageLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
     const img = e.currentTarget;
-    if (typeof img.decode === 'function') {
-      img.decode().catch(() => {}).finally(() => {
-        if (imgRef.current === img) {
-          setIsImageLoading(false);
-        }
-      });
+    if (img.naturalWidth > 0) {
+      setIsImageLoading(false);
+    } else if (trimmedExplicit && !useFallbackBing) {
+      setUseFallbackBing(true);
+      setIsImageLoading(true);
     } else {
       setIsImageLoading(false);
+      setImageError(true);
     }
   };
+
+  useEffect(() => {
+    if (imageError || !isImageLoading) return;
+    const el = imgRef.current;
+    if (!el) return;
+
+    if (el.complete) {
+      if (el.naturalWidth > 0) {
+        setIsImageLoading(false);
+        return;
+      }
+      if (trimmedExplicit && !useFallbackBing) {
+        setUseFallbackBing(true);
+        setIsImageLoading(true);
+      } else {
+        setIsImageLoading(false);
+        setImageError(true);
+      }
+      return;
+    }
+
+    let stallTimer: number | null = null;
+    const startStallTimer = () => {
+      if (stallTimer !== null) return;
+      stallTimer = window.setTimeout(() => {
+        stallTimer = null;
+        const cur = imgRef.current;
+        if (!cur) return;
+        if (cur.complete && cur.naturalWidth > 0) {
+          setIsImageLoading(false);
+          return;
+        }
+        if (trimmedExplicit && !useFallbackBing) {
+          setUseFallbackBing(true);
+          setIsImageLoading(true);
+        } else {
+          setIsImageLoading(false);
+          setImageError(true);
+        }
+      }, 6500);
+    };
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          const cur = imgRef.current;
+          if (cur && cur.complete && cur.naturalWidth > 0) {
+            setIsImageLoading(false);
+            return;
+          }
+          startStallTimer();
+        }
+      },
+      { rootMargin: '150px 250px' }
+    );
+    observer.observe(el);
+
+    return () => {
+      observer.disconnect();
+      if (stallTimer !== null) window.clearTimeout(stallTimer);
+    };
+  }, [finalImageUrl, imageError, isImageLoading, trimmedExplicit, useFallbackBing]);
 
   // Calculate potential saving
   const maxPrice = Math.max(...variants.map(v => v.price));

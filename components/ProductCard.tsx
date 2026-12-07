@@ -22,6 +22,8 @@ import {
   ShoppingCart
 } from 'lucide-react';
 
+import { formatMarketLocative } from '../utils/upcomingCampaigns';
+
 interface ProductCardProps {
   product: DiscountProduct;
   accentColor: string;
@@ -29,6 +31,7 @@ interface ProductCardProps {
   hideCountdown?: boolean;
   isAdmin?: boolean;
   hasCheaperAlternative?: boolean; 
+  cheaperAlternative?: { marketName: string; price: string } | null;
   isHighlighted?: boolean;
   id?: string;
   onEdit?: () => void;
@@ -498,6 +501,7 @@ const ProductCard: React.FC<ProductCardProps> = ({
   hideCountdown = false,
   isAdmin, 
   hasCheaperAlternative,
+  cheaperAlternative,
   isHighlighted,
   id,
   onEdit, 
@@ -590,16 +594,78 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
 
   const handleImageLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
     const img = e.currentTarget;
-    if (typeof img.decode === 'function') {
-      img.decode().catch(() => {}).finally(() => {
-        if (imgRef.current === img) {
-          setIsImageLoading(false);
-        }
-      });
+    if (img.naturalWidth > 0) {
+      setIsImageLoading(false);
+    } else if (explicitImageUrl && !useFallbackBing) {
+      setUseFallbackBing(true);
+      setIsImageLoading(true);
     } else {
       setIsImageLoading(false);
+      setImageError(true);
     }
   };
+
+  useEffect(() => {
+    if (imageError || !isImageLoading) return;
+    const el = imgRef.current;
+    if (!el) return;
+
+    if (el.complete) {
+      if (el.naturalWidth > 0) {
+        setIsImageLoading(false);
+        return;
+      }
+      if (explicitImageUrl && !useFallbackBing) {
+        setUseFallbackBing(true);
+        setIsImageLoading(true);
+      } else {
+        setIsImageLoading(false);
+        setImageError(true);
+      }
+      return;
+    }
+
+    let stallTimer: number | null = null;
+    const startStallTimer = () => {
+      if (stallTimer !== null) return;
+      stallTimer = window.setTimeout(() => {
+        stallTimer = null;
+        const cur = imgRef.current;
+        if (!cur) return;
+        if (cur.complete && cur.naturalWidth > 0) {
+          setIsImageLoading(false);
+          return;
+        }
+        if (explicitImageUrl && !useFallbackBing) {
+          setUseFallbackBing(true);
+          setIsImageLoading(true);
+        } else {
+          setIsImageLoading(false);
+          setImageError(true);
+        }
+      }, 6500);
+    };
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          const cur = imgRef.current;
+          if (cur && cur.complete && cur.naturalWidth > 0) {
+            setIsImageLoading(false);
+            return;
+          }
+          startStallTimer();
+        }
+      },
+      { rootMargin: '150px 250px' }
+    );
+    observer.observe(el);
+
+    return () => {
+      observer.disconnect();
+      if (stallTimer !== null) window.clearTimeout(stallTimer);
+    };
+  }, [imageUrl, imageError, isImageLoading, explicitImageUrl, useFallbackBing]);
   const rawEndDate = extractProductEndDate(product, catalogEndDate);
   const countdownInfo = calculateDaysLeft(rawEndDate);
   const isUpcoming = Boolean((product as any)._isUpcoming);
@@ -645,7 +711,7 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
         bg-white rounded-xl sm:rounded-2xl overflow-hidden transition-all duration-300
         ${isMiniRow ? 'flex flex-row p-1.5 sm:p-2 items-center' : isPureList ? 'flex flex-row p-2 sm:p-2.5 items-center' : isRowOnMobile ? 'flex flex-row sm:flex-col p-2 sm:p-0 items-center sm:items-stretch' : 'flex flex-col'}
         h-full group relative cursor-pointer z-10
-        ${hasCheaperAlternative
+        ${(cheaperAlternative || hasCheaperAlternative)
           ? 'shadow-xs hover:shadow-sm border-[1.5px] border-emerald-500 hover:border-emerald-600'
           : `shadow-2xs hover:shadow-xs border border-gray-100 hover:border-${accentColor}-200`}
         ${isHighlighted ? 'ring-4 ring-yellow-400 ring-offset-2 scale-105 z-20' : ''}
@@ -767,11 +833,14 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
             </>
           )}
 
-          {/* Top Left: Market Badge (text or logo), Sabah badge, or "Ucuzu var" badge */}
-          {(showTopLeftMarketBadge || hasCheaperAlternative || (isUpcoming && !isExpired)) && (() => {
+          {/* Top Left: Market Badge (text or logo), Sabah badge, or cheaper alternative badge */}
+          {(showTopLeftMarketBadge || cheaperAlternative || hasCheaperAlternative || (isUpcoming && !isExpired)) && (() => {
             const isTwoColCard = !isThreeColMobile && !isMini && !isListMode && !isRowOnMobile;
             const hasHeartOverImage = !isAdmin && Boolean(onToggleFavorite);
             const hasUpcomingBadge = isUpcoming && !isExpired;
+            const showCheaperBadge = Boolean(cheaperAlternative || hasCheaperAlternative);
+            const cheaperLocative = cheaperAlternative ? formatMarketLocative(cheaperAlternative.marketName) : '';
+            const cheaperPriceText = cheaperAlternative ? String(cheaperAlternative.price || '').trim() : '';
             const topLeftMaxWidth = hasHeartOverImage
               ? isListMode
                 ? 'max-w-[calc(100%-0.5rem)]'
@@ -780,10 +849,10 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
                   : 'max-w-[calc(100%-2rem)] sm:max-w-[calc(100%-3rem)]'
               : 'max-w-[calc(100%-0.5rem)]';
 
-            const cheaperBadgeNode = hasCheaperAlternative ? (
+            const cheaperBadgeNode = showCheaperBadge ? (
               isTwoColCard ? (
                 <span className="font-black text-emerald-700 leading-none tracking-tight select-none drop-shadow-[0_1px_1px_rgba(255,255,255,0.95)] text-[10.5px] sm:text-xs whitespace-nowrap">
-                  Daha Ucuzu Var
+                  {cheaperAlternative ? `${cheaperLocative} ${cheaperPriceText}` : 'Daha Ucuzu Var'}
                 </span>
               ) : (
                 <div
@@ -795,9 +864,18 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
                         : 'text-[10.5px] sm:text-xs'
                   }`}
                 >
-                  <span>Daha</span>
-                  <span>Ucuzu</span>
-                  <span>Var</span>
+                  {cheaperAlternative ? (
+                    <>
+                      <span>{cheaperLocative}</span>
+                      <span>{cheaperPriceText}</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Daha</span>
+                      <span>Ucuzu</span>
+                      <span>Var</span>
+                    </>
+                  )}
                 </div>
               )
             ) : null;

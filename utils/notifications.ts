@@ -256,7 +256,7 @@ export const registerNotificationServiceWorker = async (): Promise<ServiceWorker
   }
   if (!swRegistrationPromise) {
     swRegistrationPromise = navigator.serviceWorker
-      .register('/sw.js', { scope: '/' })
+      .register('/sw.js', { scope: '/', updateViaCache: 'none' })
       .then(async (reg) => {
         try {
           const readyReg = await navigator.serviceWorker.ready;

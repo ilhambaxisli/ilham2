@@ -1,4 +1,4 @@
-const SHELL_CACHE = 'endirim-shell-v2';
+const SHELL_CACHE = 'endirim-shell-v3';
 const ASSET_CACHE = 'endirim-assets-v2';
 const PUSH_META_CACHE = 'endirim-push-meta-v1';
 const PRECACHE_URLS = [

@@ -105,6 +105,12 @@ const matchesNumericTokenInText = (textWithNormalizedUnits: string, numToken: st
   return false;
 };
 
+const matchesWordPrefixInText = (textWithNormalizedUnits: string, wordToken: string): boolean => {
+  if (!wordToken) return true;
+  const re = new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(wordToken)}`);
+  return re.test(textWithNormalizedUnits);
+};
+
 export const prepareProductSearchQuery = (query: string) => {
   const qNorm = normalizeTextForSearch(query);
   const qCanon = applyProductNameSynonyms(qNorm);
@@ -112,6 +118,8 @@ export const prepareProductSearchQuery = (query: string) => {
   const qTokens = qWithUnits.split(/\s+/).filter(Boolean);
   return { qNorm, qCanon, qWithUnits, qTokens };
 };
+
+const foldCKForSearch = (text: string): string => (text ? text.replace(/c/g, 'k') : '');
 
 export const matchesNormalizedProductSearch = (
   normName: string,
@@ -121,36 +129,46 @@ export const matchesNormalizedProductSearch = (
   qTokens?: string[]
 ): boolean => {
   if (!qNorm) return true;
-  if (normName.includes(qNorm)) return true;
-  if (qCanon && canonName.includes(qCanon)) return true;
+  const normCK = foldCKForSearch(normName);
+  const canonCK = foldCKForSearch(canonName);
+  const qNormCK = foldCKForSearch(qNorm);
+  const qCanonCK = foldCKForSearch(qCanon);
+
+  if (matchesWordPrefixInText(normCK, qNormCK)) return true;
+  if (qCanonCK && matchesWordPrefixInText(canonCK, qCanonCK)) return true;
 
   const normWithUnits = normalizeUnitsInText(normName);
   const canonWithUnits = normalizeUnitsInText(canonName);
   const qWithUnits = normalizeUnitsInText(qNorm);
-  if (qWithUnits && normWithUnits.includes(qWithUnits)) return true;
+
+  const normWithUnitsCK = foldCKForSearch(normWithUnits);
+  const canonWithUnitsCK = foldCKForSearch(canonWithUnits);
+  const qWithUnitsCK = foldCKForSearch(qWithUnits);
+
+  if (qWithUnitsCK && matchesWordPrefixInText(normWithUnitsCK, qWithUnitsCK)) return true;
 
   const tokens = qTokens && qTokens.length > 0 ? qTokens : qWithUnits.split(/\s+/).filter(Boolean);
   if (tokens.length === 0) return true;
 
-  // Single token fallback (e.g., standalone numeric search or unit-normalized single word)
-  if (tokens.length === 1) {
-    const tok = tokens[0];
+  const matchSingleToken = (tok: string): boolean => {
     if (/^\d+(?:[.,]\d+)?$/.test(tok)) {
       return matchesNumericTokenInText(normWithUnits, tok);
     }
-    const canonTok = applyProductNameSynonyms(tok);
-    return normWithUnits.includes(tok) || (Boolean(canonTok) && canonWithUnits.includes(canonTok));
+    const tokCK = foldCKForSearch(tok);
+    const canonTokCK = foldCKForSearch(applyProductNameSynonyms(tok));
+    return (
+      matchesWordPrefixInText(normWithUnitsCK, tokCK) ||
+      (Boolean(canonTokCK) && matchesWordPrefixInText(canonWithUnitsCK, canonTokCK))
+    );
+  };
+
+  if (tokens.length === 1) {
+    return matchSingleToken(tokens[0]);
   }
 
   // Multi-token search (e.g., "yag 1", "1 yag", "gunebaxan yag", "yag 1kg"):
-  // every token must match somewhere in the product name/gramaj
-  return tokens.every((tok) => {
-    if (/^\d+(?:[.,]\d+)?$/.test(tok)) {
-      return matchesNumericTokenInText(normWithUnits, tok);
-    }
-    const canonTok = applyProductNameSynonyms(tok);
-    return normWithUnits.includes(tok) || (Boolean(canonTok) && canonWithUnits.includes(canonTok));
-  });
+  // every token must match at a word/number start
+  return tokens.every(matchSingleToken);
 };
 
 export const matchesProductSearch = (productName: string, query: string): boolean => {

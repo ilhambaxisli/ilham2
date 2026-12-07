@@ -82,7 +82,8 @@ const SearchMarketResultCard: React.FC<SearchMarketResultCardProps> = ({
           isThreeColMobile={productViewMode === 'grid'}
           marketName={market.name}
           showMarketTextOnly={true}
-          hasCheaperAlternative={(product as any)._hasCheaper}
+          hasCheaperAlternative={Boolean((product as any)._cheaperAlternative || (product as any)._hasCheaper)}
+          cheaperAlternative={(product as any)._cheaperAlternative || null}
           onClick={() => onProductClick(product)}
           onEdit={() => onEditProduct(product)}
           isFavorite={fav}
@@ -95,7 +96,7 @@ const SearchMarketResultCard: React.FC<SearchMarketResultCardProps> = ({
 
   const renderDeferredCard = (product: DiscountProduct, index: number) => {
     const isThreeCol = productViewMode === 'grid';
-    const hasCheaper = Boolean((product as any)._hasCheaper);
+    const hasCheaper = Boolean((product as any)._cheaperAlternative || (product as any)._hasCheaper);
     const { quantity: quantityBadge } = isThreeCol
       ? extractQuantityAndCleanName(product.productName || '')
       : { quantity: null };
