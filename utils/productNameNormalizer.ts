@@ -55,6 +55,18 @@ export const applyProductNameSynonyms = (foldedText: string): string => {
       /(^|[^a-z0-9])(?:mayonez|maynez)(?:lar|ler|lari|leri|si|i|a|u|e|da|de|dan|den|la|le)?(?=$|[^a-z0-9])/g,
       '$1mayonez'
     )
+    .replace(
+      /(^|[^a-z0-9])(?:crax|krax)(?:lar|ler|lari|leri|si|i|a|u|e|da|de|dan|den|la|le)?(?=$|[^a-z0-9])/g,
+      '$1crax'
+    )
+    .replace(
+      /(^|[^a-z0-9])(?:cola|kola)(?:lar|ler|lari|leri|si|i|a|u|e|da|de|dan|den|la|le)?(?=$|[^a-z0-9])/g,
+      '$1cola'
+    )
+    .replace(
+      /(^|[^a-z0-9])(?:coca|koka)(?:lar|ler|lari|leri|si|i|a|u|e|da|de|dan|den|la|le)?(?=$|[^a-z0-9])/g,
+      '$1coca'
+    )
     .replace(/\s+/g, ' ')
     .trim();
 };
@@ -119,8 +131,6 @@ export const prepareProductSearchQuery = (query: string) => {
   return { qNorm, qCanon, qWithUnits, qTokens };
 };
 
-const foldCKForSearch = (text: string): string => (text ? text.replace(/c/g, 'k') : '');
-
 export const matchesNormalizedProductSearch = (
   normName: string,
   canonName: string,
@@ -129,23 +139,17 @@ export const matchesNormalizedProductSearch = (
   qTokens?: string[]
 ): boolean => {
   if (!qNorm) return true;
-  const normCK = foldCKForSearch(normName);
-  const canonCK = foldCKForSearch(canonName);
-  const qNormCK = foldCKForSearch(qNorm);
-  const qCanonCK = foldCKForSearch(qCanon);
 
-  if (matchesWordPrefixInText(normCK, qNormCK)) return true;
-  if (qCanonCK && matchesWordPrefixInText(canonCK, qCanonCK)) return true;
+  if (matchesWordPrefixInText(normName, qNorm)) return true;
+  if (qCanon && matchesWordPrefixInText(canonName, qCanon)) return true;
 
   const normWithUnits = normalizeUnitsInText(normName);
   const canonWithUnits = normalizeUnitsInText(canonName);
   const qWithUnits = normalizeUnitsInText(qNorm);
+  const qCanonWithUnits = applyProductNameSynonyms(qWithUnits);
 
-  const normWithUnitsCK = foldCKForSearch(normWithUnits);
-  const canonWithUnitsCK = foldCKForSearch(canonWithUnits);
-  const qWithUnitsCK = foldCKForSearch(qWithUnits);
-
-  if (qWithUnitsCK && matchesWordPrefixInText(normWithUnitsCK, qWithUnitsCK)) return true;
+  if (qWithUnits && matchesWordPrefixInText(normWithUnits, qWithUnits)) return true;
+  if (qCanonWithUnits && matchesWordPrefixInText(canonWithUnits, qCanonWithUnits)) return true;
 
   const tokens = qTokens && qTokens.length > 0 ? qTokens : qWithUnits.split(/\s+/).filter(Boolean);
   if (tokens.length === 0) return true;
@@ -154,11 +158,10 @@ export const matchesNormalizedProductSearch = (
     if (/^\d+(?:[.,]\d+)?$/.test(tok)) {
       return matchesNumericTokenInText(normWithUnits, tok);
     }
-    const tokCK = foldCKForSearch(tok);
-    const canonTokCK = foldCKForSearch(applyProductNameSynonyms(tok));
+    const canonTok = applyProductNameSynonyms(tok);
     return (
-      matchesWordPrefixInText(normWithUnitsCK, tokCK) ||
-      (Boolean(canonTokCK) && matchesWordPrefixInText(canonWithUnitsCK, canonTokCK))
+      matchesWordPrefixInText(normWithUnits, tok) ||
+      (Boolean(canonTok) && matchesWordPrefixInText(canonWithUnits, canonTok))
     );
   };
 

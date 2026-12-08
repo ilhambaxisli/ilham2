@@ -880,7 +880,7 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
               )
             ) : null;
 
-            const marketBadgeNode = showMarketTextOnly && compactMarketLabel ? (
+            const marketBadgeNode = !showCheaperBadge && showMarketTextOnly && compactMarketLabel ? (
               <span
                 className={`${isMini ? 'text-[9px] sm:text-[10px]' : isThreeColMobile ? 'text-[9.5px] sm:text-[11px]' : 'text-[10px] sm:text-[11px]'} font-black text-gray-800 bg-white/90 px-1.5 py-0.5 rounded-md border border-gray-200/80 leading-none tracking-tight shadow-2xs truncate max-w-full`}
                 title={marketName || compactMarketLabel}
