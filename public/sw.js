@@ -1,5 +1,6 @@
 const SHELL_CACHE = 'endirim-shell-v3';
 const ASSET_CACHE = 'endirim-assets-v2';
+const IMAGE_CACHE = 'endirim-images-v1';
 const PUSH_META_CACHE = 'endirim-push-meta-v1';
 const PRECACHE_URLS = [
   '/',
@@ -26,7 +27,7 @@ self.addEventListener('install', (event) => {
 });
 
 self.addEventListener('activate', (event) => {
-  const validCaches = new Set([SHELL_CACHE, ASSET_CACHE, PUSH_META_CACHE]);
+  const validCaches = new Set([SHELL_CACHE, ASSET_CACHE, IMAGE_CACHE, PUSH_META_CACHE]);
   event.waitUntil(
     caches
       .keys()
@@ -145,8 +146,17 @@ self.addEventListener('fetch', (event) => {
     url.hostname === 'fonts.googleapis.com' ||
     url.hostname === 'fonts.gstatic.com' ||
     url.hostname === 'cdnjs.cloudflare.com';
+  const isExternalProductOrLogoImage =
+    request.destination === 'image' ||
+    url.hostname.endsWith('.bing.net') ||
+    isSupabasePublicAsset;
 
-  if (isLocalStatic || isTrustedCdn || isSupabasePublicAsset) {
+  if (isExternalProductOrLogoImage && !isLocalStatic) {
+    event.respondWith(cacheFirst(IMAGE_CACHE, request));
+    return;
+  }
+
+  if (isLocalStatic || isTrustedCdn) {
     event.respondWith(staleWhileRevalidate(event, ASSET_CACHE, request));
   }
 });

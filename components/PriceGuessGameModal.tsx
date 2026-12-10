@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { ArrowLeft, X, Gift, SkipForward, Check, Minus, Plus, Store, Package, Sparkles, Target, AlertCircle, ShoppingCart } from 'lucide-react';
+import { ArrowLeft, X, Gift, SkipForward, Check, Minus, Plus, Store, Package, Sparkles, Target, AlertCircle } from 'lucide-react';
 import { MarketData, DiscountProduct } from '../types';
 import {
   extractQuantityAndCleanName,
@@ -7,6 +7,12 @@ import {
   calculateDaysLeft,
   getExplicitProductImageUrl,
 } from './ProductCard';
+import {
+  isImageUrlLoaded,
+  markImageUrlLoaded,
+  isImageUrlFailed,
+  markImageUrlFailed,
+} from '../utils/imageLoadCache';
 
 interface PriceGuessGameModalProps {
   isOpen: boolean;
@@ -194,9 +200,12 @@ const PriceGuessGameModal: React.FC<PriceGuessGameModalProps> = ({
     setGuessPrice(0);
     setSliderPos(0);
     setHasSubmitted(false);
-    setUseBingFallback(false);
+    setUseBingFallback(Boolean(next.explicitImageUrl && isImageUrlFailed(next.explicitImageUrl)));
     setImageFailed(false);
-    setIsImageLoading(true);
+    const nextUrl = next.explicitImageUrl && !isImageUrlFailed(next.explicitImageUrl)
+      ? next.explicitImageUrl
+      : `https://tse2.mm.bing.net/th?q=${encodeURIComponent(`${next.product.productName} product`)}&w=500&h=500&c=7&rs=1&p=0`;
+    setIsImageLoading(!isImageUrlLoaded(nextUrl));
   };
 
   useEffect(() => {
@@ -226,12 +235,13 @@ const PriceGuessGameModal: React.FC<PriceGuessGameModalProps> = ({
 
   // Ensure cached images clear loading immediately & reset loading when image src changes
   useEffect(() => {
-    if (!isOpen || !activeImageUrl || imageFailed) {
+    if (!isOpen || !activeImageUrl || imageFailed || isImageUrlLoaded(activeImageUrl)) {
       setIsImageLoading(false);
       return;
     }
     const el = imgRef.current;
     if (el && el.complete && el.naturalWidth > 0) {
+      markImageUrlLoaded(activeImageUrl);
       setIsImageLoading(false);
     } else {
       setIsImageLoading(true);
@@ -367,16 +377,10 @@ const PriceGuessGameModal: React.FC<PriceGuessGameModalProps> = ({
               </div>
             )}
 
-            {/* Image Loading Spinning Cart */}
+            {/* Image Loading Pulsing Blur */}
             {!imageFailed && activeImageUrl && isImageLoading && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-gray-50/90 z-10 pointer-events-none animate-[fadeIn_0.12s_ease-out]">
-                <div className="relative flex items-center justify-center">
-                  <div className="absolute inset-0 bg-green-100 rounded-full blur-xl opacity-60 animate-pulse" />
-                  <ShoppingCart className="relative w-12 h-12 sm:w-14 sm:h-14 text-green-600 animate-spin" strokeWidth={1.6} />
-                </div>
-                <span className="text-xs sm:text-sm font-bold text-gray-500 animate-pulse">
-                  Məhsul şəkli yüklənir...
-                </span>
+              <div className="absolute inset-0 z-10 pointer-events-none overflow-hidden bg-sky-100/80 backdrop-blur-sm animate-pulse" aria-hidden="true">
+                <div className="w-full h-full bg-gradient-to-br from-sky-200/85 via-blue-100/75 to-indigo-100/70 blur-md scale-110" />
               </div>
             )}
 
@@ -387,18 +391,25 @@ const PriceGuessGameModal: React.FC<PriceGuessGameModalProps> = ({
                 src={activeImageUrl}
                 alt={currentItem.product.productName}
                 referrerPolicy="no-referrer"
-                onLoad={() => setIsImageLoading(false)}
+                onLoad={(e) => {
+                  if (e.currentTarget.naturalWidth > 0) {
+                    markImageUrlLoaded(activeImageUrl);
+                  }
+                  setIsImageLoading(false);
+                }}
                 onError={() => {
                   if (currentItem.explicitImageUrl && !useBingFallback) {
+                    markImageUrlFailed(currentItem.explicitImageUrl);
                     setUseBingFallback(true);
-                    setIsImageLoading(true);
+                    setIsImageLoading(!isImageUrlLoaded(bingFallbackUrl));
                   } else {
+                    markImageUrlFailed(activeImageUrl);
                     setIsImageLoading(false);
                     setImageFailed(true);
                   }
                 }}
-                className={`max-h-full max-w-full w-auto h-full object-contain mix-blend-multiply select-none transition-opacity duration-200 ${
-                  isImageLoading ? 'opacity-0' : 'opacity-100'
+                className={`max-h-full max-w-full w-auto h-full object-contain mix-blend-multiply select-none transition-[opacity,filter] duration-200 ${
+                  isImageLoading ? 'opacity-0 blur-sm' : 'opacity-100 blur-none'
                 }`}
               />
             ) : (

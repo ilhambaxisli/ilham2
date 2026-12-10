@@ -19,6 +19,7 @@ import { parseDateString, extractProductEndDate, calculateDaysLeft, extractQuant
 import OpportunityDetailModal, { OpportunityItem } from './OpportunityDetailModal';
 import SwipeAdSlide from './SwipeAdSlide';
 import { normalizeProductNameForMatch } from '../utils/productNameNormalizer';
+import { isImageUrlLoaded, markImageUrlLoaded } from '../utils/imageLoadCache';
 
 export interface ModalProductItem {
   product: DiscountProduct;
@@ -90,6 +91,7 @@ const ProductImageSlide: React.FC<ProductImageSlideProps> = ({
   children,
 }) => {
   const [fallbackStep, setFallbackStep] = useState<0 | 1 | 2 | 3>(0);
+  const imgRef = useRef<HTMLImageElement | null>(null);
 
   useEffect(() => {
     setFallbackStep(0);
@@ -103,26 +105,65 @@ const ProductImageSlide: React.FC<ProductImageSlideProps> = ({
         ? (secondaryFallbackSrc || fallbackSrc || src)
         : '';
 
+  const [isImgLoading, setIsImgLoading] = useState(() => Boolean(effectiveSrc && !isImageUrlLoaded(effectiveSrc)));
+
+  useLayoutEffect(() => {
+    if (fallbackStep >= 3 || !effectiveSrc || isImageUrlLoaded(effectiveSrc)) {
+      setIsImgLoading(false);
+      return;
+    }
+    const el = imgRef.current;
+    if (el && el.complete && el.naturalWidth > 0) {
+      markImageUrlLoaded(effectiveSrc);
+      setIsImgLoading(false);
+    } else {
+      setIsImgLoading(true);
+    }
+  }, [effectiveSrc, fallbackStep]);
+
   const hasMultiComparison = compactHeight && comparisonCount > 1;
 
   return (
-    <div className={`relative w-full ${hasMultiComparison ? 'h-64 sm:h-72' : compactHeight ? 'h-56 sm:h-64' : 'h-52 sm:h-60'} bg-gray-50 flex items-center justify-center shrink-0 select-none overflow-hidden transition-[height] duration-150`}>
+    <div className={`relative w-full ${hasMultiComparison ? 'h-44 sm:h-52' : compactHeight ? 'h-48 sm:h-56' : 'h-52 sm:h-60'} bg-gray-50 flex items-center justify-center shrink-0 select-none overflow-hidden transition-[height] duration-150`}>
+      {fallbackStep < 3 && effectiveSrc && isImgLoading && (
+        <div
+          className="absolute inset-0 z-[4] pointer-events-none overflow-hidden bg-sky-100/80 backdrop-blur-sm animate-pulse"
+          aria-hidden="true"
+        >
+          <div className="w-full h-full bg-gradient-to-br from-sky-200/85 via-blue-100/75 to-indigo-100/70 blur-md scale-110" />
+        </div>
+      )}
       {fallbackStep < 3 && effectiveSrc ? (
         <img
+          ref={imgRef}
           src={effectiveSrc}
           alt={alt}
           draggable={false}
           decoding="async"
+          onLoad={(e) => {
+            if (e.currentTarget.naturalWidth > 0) {
+              markImageUrlLoaded(effectiveSrc);
+              setIsImgLoading(false);
+            } else if (fallbackStep === 0 && fallbackSrc && fallbackSrc !== src) {
+              setFallbackStep(1);
+            } else if (fallbackStep < 2 && secondaryFallbackSrc && secondaryFallbackSrc !== effectiveSrc) {
+              setFallbackStep(2);
+            } else {
+              setIsImgLoading(false);
+              setFallbackStep(3);
+            }
+          }}
           onError={() => {
             if (fallbackStep === 0 && fallbackSrc && fallbackSrc !== src) {
               setFallbackStep(1);
             } else if (fallbackStep < 2 && secondaryFallbackSrc && secondaryFallbackSrc !== effectiveSrc) {
               setFallbackStep(2);
             } else {
+              setIsImgLoading(false);
               setFallbackStep(3);
             }
           }}
-          className={`w-full h-full ${hasMultiComparison ? 'px-2 pb-2 pt-[106px] sm:pt-[116px]' : compactHeight ? 'px-2 pb-2 pt-[78px] sm:pt-[86px]' : 'p-2'} object-contain mix-blend-multiply pointer-events-none select-none ${isExpired ? 'grayscale-[55%] opacity-85' : ''}`}
+          className={`w-full h-full ${compactHeight ? 'px-2 pb-2 pt-9 sm:pt-10' : 'p-2'} object-contain mix-blend-multiply pointer-events-none select-none transition-[opacity,filter] duration-200 ${isImgLoading ? 'opacity-0 blur-sm' : isExpired ? 'grayscale-[55%] opacity-85 blur-none' : 'opacity-100 blur-none'}`}
         />
       ) : (
         <div className="w-full h-full flex items-center justify-center text-gray-300">
@@ -1393,7 +1434,7 @@ const ProductDetailModalContent: React.FC<ProductDetailModalContentProps> = ({
                             )}
 
                             {/* Mobile TikTok quick up/down buttons */}
-                            <div className={`sm:hidden absolute right-1.5 ${slideComparisons.length > 1 ? 'top-[64%]' : 'top-1/2'} -translate-y-1/2 z-20 flex flex-col gap-1.5`}>
+                            <div className="sm:hidden absolute right-1.5 top-1/2 -translate-y-1/2 z-20 flex flex-col gap-1.5">
                               {idx > 0 && (
                                 <button
                                   type="button"
@@ -1416,59 +1457,26 @@ const ProductDetailModalContent: React.FC<ProductDetailModalContentProps> = ({
                               )}
                             </div>
 
-                            {/* Top Overlay on Image: Cheaper Alternatives ("Burada daha ucuz var") in a single stacked frame */}
-                            {slideComparisons.length > 0 && (() => {
-                              const topComparisons = slideComparisons.slice(0, 2);
-                              const maxSaving = slideComparisons[0]?.diff ?? 0;
-                              return (
-                                <div className="absolute top-1.5 left-2 right-2 z-20 flex flex-col gap-1 pointer-events-auto">
-                                  <div className="flex items-center justify-between gap-2 px-0.5">
-                                    <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/90 backdrop-blur-xs border border-emerald-200/80 text-[10px] sm:text-[10.5px] font-extrabold text-emerald-700 uppercase tracking-wide shadow-2xs min-w-0">
-                                      <TrendingDown className="w-3 h-3 text-emerald-600 shrink-0" />
-                                      <span className="truncate">Burada daha ucuz var</span>
-                                    </div>
-                                    <span className="px-2 py-0.5 rounded-md bg-emerald-600 text-white text-[10px] sm:text-[10.5px] font-black tracking-tight shadow-xs shrink-0 whitespace-nowrap tabular-nums">
-                                      {maxSaving.toFixed(2)} ₼ qənaət
-                                    </span>
-                                  </div>
+                            {/* Top Overlay on Image (only when cheaper alternatives exist): Category & End Date shifted upward */}
+                            {slideComparisons.length > 0 && (
+                              <div className="absolute top-1.5 left-2 right-2 z-20 flex items-center justify-between gap-2 pointer-events-none">
+                                <span className="inline-block px-2 sm:px-2.5 py-0.5 sm:py-1 text-[10.5px] sm:text-xs font-bold text-gray-700 bg-white/90 backdrop-blur-sm border border-gray-200/80 rounded-lg truncate min-w-0 shadow-2xs">
+                                  {p.category}
+                                </span>
 
-                                  <div className="w-full rounded-xl bg-white/95 backdrop-blur-xs border border-emerald-400/90 shadow-sm overflow-hidden divide-y divide-emerald-100">
-                                    {topComparisons.map((compItem, cIdx) => (
-                                      <button
-                                        key={cIdx}
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          openPriceComparisonPopup(p, explicitImgUrl, compItem.marketId);
-                                        }}
-                                        className="w-full px-2.5 py-1.5 hover:bg-emerald-50 active:bg-emerald-100/70 transition-colors cursor-pointer flex items-center justify-between gap-2 text-left group touch-pan-y"
-                                        title="Qiymət fərqini göstər"
-                                      >
-                                        <div className="flex items-center gap-2 min-w-0 flex-1">
-                                          <div className={`${topComparisons.length > 1 ? 'w-6 h-6 rounded-md' : 'w-7 h-7 rounded-lg'} bg-white border border-emerald-200/90 flex items-center justify-center overflow-hidden shadow-2xs shrink-0`}>
-                                            {compItem.logoUrl ? (
-                                              <img src={compItem.logoUrl} alt={compItem.marketName} className="w-full h-full object-contain p-0.5" />
-                                            ) : (
-                                              <span className="text-[11px] font-black text-emerald-700">{compItem.logoPlaceholder}</span>
-                                            )}
-                                          </div>
-                                          <span className="text-xs sm:text-[13px] font-black text-gray-900 truncate leading-tight">
-                                            {compItem.marketName}
-                                          </span>
-                                        </div>
-
-                                        <div className="flex items-center gap-1 shrink-0">
-                                          <span className="text-sm sm:text-base font-black text-emerald-700 tracking-tight leading-none whitespace-nowrap tabular-nums">
-                                            {compItem.product.newPrice} <span className="text-xs">₼</span>
-                                          </span>
-                                          <ArrowRight className="w-3.5 h-3.5 text-emerald-600 group-hover:translate-x-0.5 transition-transform shrink-0" />
-                                        </div>
-                                      </button>
-                                    ))}
+                                {countdownInfo || formattedEndDate ? (
+                                  <div className="flex items-center gap-1 px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-lg text-[10.5px] sm:text-xs font-extrabold border shadow-2xs shrink-0 whitespace-nowrap bg-yellow-300/95 text-gray-950 border-yellow-400">
+                                    <Clock className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0 text-yellow-900" strokeWidth={2.4} />
+                                    <span>Bitmə: {countdownInfo ? countdownInfo.label : formattedEndDate}</span>
                                   </div>
-                                </div>
-                              );
-                            })()}
+                                ) : (
+                                  <div className="flex items-center gap-1 text-gray-600 bg-white/90 backdrop-blur-sm px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-lg text-[10.5px] sm:text-xs font-bold border border-gray-200 shrink-0 whitespace-nowrap shadow-2xs">
+                                    <Clock className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-gray-400 shrink-0" strokeWidth={2.2} />
+                                    <span>Müddətsiz</span>
+                                  </div>
+                                )}
+                              </div>
+                            )}
 
                             {/* Quantity Badge */}
                             {quantityBadge && (
@@ -1482,30 +1490,67 @@ const ProductDetailModalContent: React.FC<ProductDetailModalContentProps> = ({
                         {/* Product Info Content (touch-pan-y without scroll trapping so TikTok swipe works over text too) */}
                         <div
                           data-modal-scrollable="true"
-                          className={`px-3 pt-2.5 pb-2 sm:px-4 sm:pt-3 sm:pb-2.5 flex-1 min-h-0 flex flex-col justify-between touch-pan-y ${
+                          className={`px-3 pt-2 pb-2 sm:px-4 sm:pt-2.5 sm:pb-2.5 flex-1 min-h-0 flex flex-col justify-between touch-pan-y ${
                             isCurrentSlide && showComparisons && comparisonData.length > 2
                               ? 'overflow-y-auto'
                               : 'overflow-hidden'
                           }`}
                         >
                           <div>
-                            <div className="flex items-center justify-between gap-2 shrink-0">
-                              <span className="inline-block px-2 sm:px-2.5 py-1 text-[11px] sm:text-xs font-bold text-gray-600 bg-gray-100 rounded-lg truncate min-w-0">
-                                {p.category}
-                              </span>
+                            {slideComparisons.length > 0 ? (
+                              <div className="w-full rounded-xl bg-emerald-50/90 border border-emerald-400/90 shadow-2xs overflow-hidden divide-y divide-emerald-200/70">
+                                {slideComparisons.slice(0, 2).map((compItem, cIdx) => (
+                                  <button
+                                    key={cIdx}
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      openPriceComparisonPopup(p, explicitImgUrl, compItem.marketId);
+                                    }}
+                                    className="w-full px-2.5 py-1.5 hover:bg-emerald-100/70 active:bg-emerald-100 transition-colors cursor-pointer flex items-center justify-between gap-2 text-left group touch-pan-y"
+                                    title="Qiymət fərqini göstər"
+                                  >
+                                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                                      <div className={`${slideComparisons.length > 1 ? 'w-6 h-6 rounded-md' : 'w-7 h-7 rounded-lg'} bg-white border border-emerald-200/90 flex items-center justify-center overflow-hidden shadow-2xs shrink-0`}>
+                                        {compItem.logoUrl ? (
+                                          <img src={compItem.logoUrl} alt={compItem.marketName} className="w-full h-full object-contain p-0.5" />
+                                        ) : (
+                                          <span className="text-[11px] font-black text-emerald-700">{compItem.logoPlaceholder}</span>
+                                        )}
+                                      </div>
+                                      <span className="text-xs sm:text-[13px] font-black text-gray-900 truncate leading-tight">
+                                        {compItem.marketName}
+                                      </span>
+                                    </div>
 
-                              {countdownInfo || formattedEndDate ? (
-                                <div className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg text-xs sm:text-sm font-extrabold border shadow-2xs shrink-0 whitespace-nowrap bg-yellow-300 text-gray-950 border-yellow-400">
-                                  <Clock className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-yellow-900" strokeWidth={2.4} />
-                                  <span>Bitmə: {countdownInfo ? countdownInfo.label : formattedEndDate}</span>
-                                </div>
-                              ) : (
-                                <div className="flex items-center gap-1.5 text-gray-600 bg-gray-50 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg text-xs sm:text-sm font-bold border border-gray-200 shrink-0 whitespace-nowrap">
-                                  <Clock className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-gray-400 shrink-0" strokeWidth={2.2} />
-                                  <span>Müddətsiz</span>
-                                </div>
-                              )}
-                            </div>
+                                    <div className="flex items-center gap-1 shrink-0 text-right">
+                                      <span className="text-base sm:text-lg font-black text-emerald-700 tracking-tight leading-none whitespace-nowrap tabular-nums">
+                                        {compItem.product.newPrice} <span className="text-xs sm:text-sm">₼</span>
+                                      </span>
+                                      <ArrowRight className="w-3.5 h-3.5 text-emerald-600 group-hover:translate-x-0.5 transition-transform shrink-0" />
+                                    </div>
+                                  </button>
+                                ))}
+                              </div>
+                            ) : (
+                              <div className="flex items-center justify-between gap-2 shrink-0">
+                                <span className="inline-block px-2 sm:px-2.5 py-1 text-[11px] sm:text-xs font-bold text-gray-600 bg-gray-100 rounded-lg truncate min-w-0">
+                                  {p.category}
+                                </span>
+
+                                {countdownInfo || formattedEndDate ? (
+                                  <div className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg text-xs sm:text-sm font-extrabold border shadow-2xs shrink-0 whitespace-nowrap bg-yellow-300 text-gray-950 border-yellow-400">
+                                    <Clock className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-yellow-900" strokeWidth={2.4} />
+                                    <span>Bitmə: {countdownInfo ? countdownInfo.label : formattedEndDate}</span>
+                                  </div>
+                                ) : (
+                                  <div className="flex items-center gap-1.5 text-gray-600 bg-gray-50 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg text-xs sm:text-sm font-bold border border-gray-200 shrink-0 whitespace-nowrap">
+                                    <Clock className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-gray-400 shrink-0" strokeWidth={2.2} />
+                                    <span>Müddətsiz</span>
+                                  </div>
+                                )}
+                              </div>
+                            )}
 
                             <div className="mt-2 sm:mt-2.5">
 

@@ -67,6 +67,15 @@ export const applyProductNameSynonyms = (foldedText: string): string => {
       /(^|[^a-z0-9])(?:coca|koka)(?:lar|ler|lari|leri|si|i|a|u|e|da|de|dan|den|la|le)?(?=$|[^a-z0-9])/g,
       '$1coca'
     )
+    .replace(
+      /(^|[^a-z0-9])(?:pampers|pampres|panpres|panpers)(?:lar|ler|lari|leri|si|i|a|u|e|da|de|dan|den|la|le)?(?=$|[^a-z0-9])/g,
+      '$1pampers'
+    )
+    .replace(
+      /(^|[^a-z0-9])usaq\s+bez(?:leri|lari|ler|lar|li|lik|si|i|a|u|e|da|de|dan|den|la|le)?(?=$|[^a-z0-9])/g,
+      '$1pampers'
+    )
+    .replace(/\bpampers(?:\s+pampers)+\b/g, 'pampers')
     .replace(/\s+/g, ' ')
     .trim();
 };
@@ -152,7 +161,8 @@ export const matchesNormalizedProductSearch = (
   if (qCanonWithUnits && matchesWordPrefixInText(canonWithUnits, qCanonWithUnits)) return true;
 
   const tokens = qTokens && qTokens.length > 0 ? qTokens : qWithUnits.split(/\s+/).filter(Boolean);
-  if (tokens.length === 0) return true;
+  const canonTokens = qCanonWithUnits.split(/\s+/).filter(Boolean);
+  if (tokens.length === 0 && canonTokens.length === 0) return true;
 
   const matchSingleToken = (tok: string): boolean => {
     if (/^\d+(?:[.,]\d+)?$/.test(tok)) {
@@ -165,13 +175,12 @@ export const matchesNormalizedProductSearch = (
     );
   };
 
-  if (tokens.length === 1) {
-    return matchSingleToken(tokens[0]);
+  if (tokens.length > 0 && tokens.every(matchSingleToken)) {
+    return true;
   }
 
-  // Multi-token search (e.g., "yag 1", "1 yag", "gunebaxan yag", "yag 1kg"):
-  // every token must match at a word/number start
-  return tokens.every(matchSingleToken);
+  // Also check canonicalized query tokens so multi-word synonyms (e.g. "usaq bezi 4" -> ["pampers", "4"]) match
+  return canonTokens.length > 0 && canonTokens.every(matchSingleToken);
 };
 
 export const matchesProductSearch = (productName: string, query: string): boolean => {

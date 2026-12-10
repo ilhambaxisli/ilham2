@@ -3,8 +3,14 @@ import React, { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import { ProductCategory, DiscountProduct } from '../types';
 import { 
   Apple, Beef, Milk, Wheat, Coffee, Cookie, SprayCan, Sparkles, Home, Baby, Package, 
-  ChevronRight, TrendingDown, Download, Loader2, Check, ShoppingCart 
+  ChevronRight, TrendingDown, Download, Loader2, Check 
 } from 'lucide-react';
+import {
+  isImageUrlLoaded,
+  markImageUrlLoaded,
+  isImageUrlFailed,
+  markImageUrlFailed,
+} from '../utils/imageLoadCache';
 
 interface ProductVariant {
   marketId: string;
@@ -52,10 +58,13 @@ const GroupedProductCard: React.FC<GroupedProductCardProps> = ({
   isAdmin = false,
   onExportInstagram
 }) => {
+  const autoBingUrl = `https://tse2.mm.bing.net/th?q=${encodeURIComponent(productName + ' product')}&w=300&h=300&c=7&rs=1&p=0`;
+  const trimmedExplicit = imageUrl?.trim();
   const [imageError, setImageError] = useState(false);
-  const [useFallbackBing, setUseFallbackBing] = useState(false);
+  const [useFallbackBing, setUseFallbackBing] = useState(() => Boolean(trimmedExplicit && isImageUrlFailed(trimmedExplicit)));
   const imgRef = useRef<HTMLImageElement | null>(null);
-  const [isImageLoading, setIsImageLoading] = useState(true);
+  const initialFinalUrl = (trimmedExplicit && !isImageUrlFailed(trimmedExplicit)) ? trimmedExplicit : autoBingUrl;
+  const [isImageLoading, setIsImageLoading] = useState(() => !isImageUrlLoaded(initialFinalUrl));
   const [isExporting, setIsExporting] = useState(false);
   const [exportDone, setExportDone] = useState(false);
 
@@ -64,22 +73,21 @@ const GroupedProductCard: React.FC<GroupedProductCardProps> = ({
   const sortedVariants = [...variants].sort((a, b) => a.price - b.price);
   const cheapestVariant = sortedVariants[0];
 
-  const autoBingUrl = `https://tse2.mm.bing.net/th?q=${encodeURIComponent(productName + ' product')}&w=300&h=300&c=7&rs=1&p=0`;
-  const trimmedExplicit = imageUrl?.trim();
   const finalImageUrl = (trimmedExplicit && !useFallbackBing) ? trimmedExplicit : autoBingUrl;
 
   useEffect(() => {
     setImageError(false);
-    setUseFallbackBing(false);
+    setUseFallbackBing(Boolean(trimmedExplicit && isImageUrlFailed(trimmedExplicit)));
   }, [trimmedExplicit, productName]);
 
   useLayoutEffect(() => {
-    if (imageError) {
+    if (imageError || isImageUrlLoaded(finalImageUrl)) {
       setIsImageLoading(false);
       return;
     }
     const el = imgRef.current;
     if (el && el.complete && el.naturalWidth > 0) {
+      markImageUrlLoaded(finalImageUrl);
       setIsImageLoading(false);
     } else {
       setIsImageLoading(true);
@@ -89,11 +97,14 @@ const GroupedProductCard: React.FC<GroupedProductCardProps> = ({
   const handleImageLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
     const img = e.currentTarget;
     if (img.naturalWidth > 0) {
+      markImageUrlLoaded(finalImageUrl);
       setIsImageLoading(false);
     } else if (trimmedExplicit && !useFallbackBing) {
+      markImageUrlFailed(trimmedExplicit);
       setUseFallbackBing(true);
-      setIsImageLoading(true);
+      setIsImageLoading(!isImageUrlLoaded(autoBingUrl));
     } else {
+      markImageUrlFailed(finalImageUrl);
       setIsImageLoading(false);
       setImageError(true);
     }
@@ -101,23 +112,38 @@ const GroupedProductCard: React.FC<GroupedProductCardProps> = ({
 
   useEffect(() => {
     if (imageError || !isImageLoading) return;
+    if (isImageUrlLoaded(finalImageUrl)) {
+      setIsImageLoading(false);
+      return;
+    }
     const el = imgRef.current;
     if (!el) return;
 
     if (el.complete) {
       if (el.naturalWidth > 0) {
+        markImageUrlLoaded(finalImageUrl);
         setIsImageLoading(false);
         return;
       }
       if (trimmedExplicit && !useFallbackBing) {
+        markImageUrlFailed(trimmedExplicit);
         setUseFallbackBing(true);
-        setIsImageLoading(true);
+        setIsImageLoading(!isImageUrlLoaded(autoBingUrl));
       } else {
+        markImageUrlFailed(finalImageUrl);
         setIsImageLoading(false);
         setImageError(true);
       }
       return;
     }
+
+    const pollTimer = window.setInterval(() => {
+      const cur = imgRef.current;
+      if (cur && cur.complete && cur.naturalWidth > 0) {
+        markImageUrlLoaded(finalImageUrl);
+        setIsImageLoading(false);
+      }
+    }, 200);
 
     let stallTimer: number | null = null;
     const startStallTimer = () => {
@@ -127,17 +153,20 @@ const GroupedProductCard: React.FC<GroupedProductCardProps> = ({
         const cur = imgRef.current;
         if (!cur) return;
         if (cur.complete && cur.naturalWidth > 0) {
+          markImageUrlLoaded(finalImageUrl);
           setIsImageLoading(false);
           return;
         }
         if (trimmedExplicit && !useFallbackBing) {
+          markImageUrlFailed(trimmedExplicit);
           setUseFallbackBing(true);
-          setIsImageLoading(true);
+          setIsImageLoading(!isImageUrlLoaded(autoBingUrl));
         } else {
+          markImageUrlFailed(finalImageUrl);
           setIsImageLoading(false);
           setImageError(true);
         }
-      }, 6500);
+      }, 3500);
     };
 
     const observer = new IntersectionObserver(
@@ -145,6 +174,7 @@ const GroupedProductCard: React.FC<GroupedProductCardProps> = ({
         if (entries[0]?.isIntersecting) {
           const cur = imgRef.current;
           if (cur && cur.complete && cur.naturalWidth > 0) {
+            markImageUrlLoaded(finalImageUrl);
             setIsImageLoading(false);
             return;
           }
@@ -157,9 +187,10 @@ const GroupedProductCard: React.FC<GroupedProductCardProps> = ({
 
     return () => {
       observer.disconnect();
+      window.clearInterval(pollTimer);
       if (stallTimer !== null) window.clearTimeout(stallTimer);
     };
-  }, [finalImageUrl, imageError, isImageLoading, trimmedExplicit, useFallbackBing]);
+  }, [finalImageUrl, imageError, isImageLoading, trimmedExplicit, useFallbackBing, autoBingUrl]);
 
   // Calculate potential saving
   const maxPrice = Math.max(...variants.map(v => v.price));
@@ -206,11 +237,8 @@ const GroupedProductCard: React.FC<GroupedProductCardProps> = ({
       {/* Image Section */}
       <div className="aspect-square w-full relative overflow-hidden bg-gray-50 border-b border-gray-100">
         {!imageError && isImageLoading && (
-          <div className="absolute inset-0 z-[4] flex items-center justify-center bg-gray-50/95 pointer-events-none">
-            <div className="relative flex items-center justify-center">
-              <div className="absolute inset-0 bg-green-100 rounded-full blur-md opacity-70 animate-pulse" />
-              <ShoppingCart className="relative w-8 h-8 sm:w-9 sm:h-9 text-green-600 animate-spin" strokeWidth={1.7} />
-            </div>
+          <div className="absolute inset-0 z-[4] pointer-events-none overflow-hidden bg-sky-100/80 backdrop-blur-sm animate-pulse" aria-hidden="true">
+            <div className="w-full h-full bg-gradient-to-br from-sky-200/85 via-blue-100/75 to-indigo-100/70 blur-md scale-110" />
           </div>
         )}
         {!imageError ? (
@@ -219,15 +247,17 @@ const GroupedProductCard: React.FC<GroupedProductCardProps> = ({
             key={finalImageUrl}
             src={finalImageUrl} 
             alt={productName}
-            className={`w-full h-full object-contain mix-blend-multiply pt-7 px-3 pb-2.5 sm:pt-8 sm:px-4 sm:pb-3 group-hover:scale-105 transition-[transform,opacity] duration-300 ${
-              isImageLoading ? 'opacity-0' : 'opacity-100'
+            className={`w-full h-full object-contain mix-blend-multiply pt-7 px-3 pb-2.5 sm:pt-8 sm:px-4 sm:pb-3 group-hover:scale-105 transition-[transform,opacity,filter] duration-300 ${
+              isImageLoading ? 'opacity-0 blur-sm' : 'opacity-100 blur-none'
             }`}
             onLoad={handleImageLoad}
             onError={() => {
               if (trimmedExplicit && !useFallbackBing) {
+                markImageUrlFailed(trimmedExplicit);
                 setUseFallbackBing(true);
-                setIsImageLoading(true);
+                setIsImageLoading(!isImageUrlLoaded(autoBingUrl));
               } else {
+                markImageUrlFailed(finalImageUrl);
                 setIsImageLoading(false);
                 setImageError(true);
               }

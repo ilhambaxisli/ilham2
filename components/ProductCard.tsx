@@ -14,15 +14,20 @@ import {
   Baby, 
   Package,
   Edit2,
-  Heart,
   Clock,
   Download,
   Loader2,
   Check,
-  ShoppingCart
+  Plus
 } from 'lucide-react';
 
 import { formatMarketLocative } from '../utils/upcomingCampaigns';
+import {
+  isImageUrlLoaded,
+  markImageUrlLoaded,
+  isImageUrlFailed,
+  markImageUrlFailed,
+} from '../utils/imageLoadCache';
 
 interface ProductCardProps {
   product: DiscountProduct;
@@ -158,10 +163,12 @@ const WholeWordsTitle: React.FC<{ text: string; className?: string; maxLines?: n
     return () => ro.disconnect();
   }, [text, maxLines]);
 
+  const clampClass = maxLines === 2 ? 'line-clamp-2' : maxLines === 3 ? 'line-clamp-3' : '';
+
   return (
     <h3
       ref={headingRef}
-      className={`${className} w-full overflow-hidden`}
+      className={`${className} ${clampClass} w-full overflow-hidden`}
       title={text}
     >
       {displayText}
@@ -382,7 +389,8 @@ export const calculateDaysLeft = (rawEndDate: any): CountdownInfo | null => {
 
   const todayMid = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const targetMid = new Date(effectiveTarget.getFullYear(), effectiveTarget.getMonth(), effectiveTarget.getDate()).getTime();
-  const daysLeft = Math.round((targetMid - todayMid) / (1000 * 60 * 60 * 24));
+  const diffFromToday = Math.round((targetMid - todayMid) / (1000 * 60 * 60 * 24));
+  const daysLeft = diffFromToday < 0 ? diffFromToday : diffFromToday + 1;
 
   const dayStr = String(effectiveTarget.getDate()).padStart(2, '0');
   const monthStr = String(effectiveTarget.getMonth() + 1).padStart(2, '0');
@@ -396,12 +404,8 @@ export const calculateDaysLeft = (rawEndDate: any): CountdownInfo | null => {
     label = "Bitib";
     badgeStyle = "text-gray-500 bg-gray-100 border-gray-200";
     iconColor = "text-gray-400";
-  } else if (daysLeft === 0) {
-    label = "Son gün";
-    badgeStyle = "text-red-700 bg-red-50 border-red-200";
-    iconColor = "text-red-600";
   } else if (daysLeft === 1) {
-    label = "1 gün";
+    label = "Son gün";
     badgeStyle = "text-red-700 bg-red-50 border-red-200";
     iconColor = "text-red-600";
   } else if (daysLeft === 2) {
@@ -431,21 +435,34 @@ export const formatDiscountBadge = (product?: Partial<DiscountProduct> | null): 
   const raw = product.discountPercentage !== undefined && product.discountPercentage !== null
     ? String(product.discountPercentage).trim()
     : '';
-  if (!raw) return null;
-  if (raw.includes('%')) {
-    const cleanedPct = raw.replace(/[^0-9.,-]/g, '');
-    if (!cleanedPct || cleanedPct === '0' || cleanedPct === '-0') return null;
-    return raw;
-  }
-  const numericVal = parseFloat(raw.replace(',', '.'));
-  if (!isNaN(numericVal) && numericVal > 0 && numericVal < 100) {
-    const oldNum = parseFloat(String(product.oldPrice || '').replace(',', '.').replace(/[^0-9.]/g, ''));
-    const newNum = parseFloat(String(product.newPrice || '').replace(',', '.').replace(/[^0-9.]/g, ''));
-    if (!isNaN(oldNum) && !isNaN(newNum) && oldNum > newNum && oldNum > 0) {
-      const actualPct = Math.round(((oldNum - newNum) / oldNum) * 100);
-      if (Math.abs(actualPct - Math.round(numericVal)) <= 3) {
+  const oldNum = parseFloat(String(product.oldPrice || '').replace(',', '.').replace(/[^0-9.]/g, ''));
+  const newNum = parseFloat(String(product.newPrice || '').replace(',', '.').replace(/[^0-9.]/g, ''));
+
+  if (raw) {
+    if (raw.includes('%')) {
+      const cleanedPct = raw.replace(/[^0-9.,-]/g, '').replace('-', '');
+      const parsed = parseFloat(cleanedPct.replace(',', '.'));
+      if (!isNaN(parsed) && parsed > 0 && parsed < 100) {
+        return `-${Math.round(parsed)}%`;
+      }
+    }
+    const numericVal = parseFloat(raw.replace(',', '.'));
+    if (!isNaN(numericVal) && numericVal > 0 && numericVal < 100) {
+      if (!isNaN(oldNum) && !isNaN(newNum) && oldNum > newNum && oldNum > 0) {
+        const actualPct = Math.round(((oldNum - newNum) / oldNum) * 100);
+        if (Math.abs(actualPct - Math.round(numericVal)) <= 3) {
+          return `-${Math.round(numericVal)}%`;
+        }
+      } else {
         return `-${Math.round(numericVal)}%`;
       }
+    }
+  }
+
+  if (!isNaN(oldNum) && !isNaN(newNum) && oldNum > newNum && oldNum > 0) {
+    const computedPct = Math.round(((oldNum - newNum) / oldNum) * 100);
+    if (computedPct >= 1 && computedPct <= 95) {
+      return `-${computedPct}%`;
     }
   }
   return null;
@@ -568,24 +585,26 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
 
   const explicitImageUrl = getExplicitProductImageUrl(product);
   const autoBingUrl = `https://tse2.mm.bing.net/th?q=${encodeURIComponent(product.productName + ' product')}&w=200&h=200&c=7&rs=1&p=0`;
-  const [useFallbackBing, setUseFallbackBing] = useState(false);
+  const [useFallbackBing, setUseFallbackBing] = useState(() => Boolean(explicitImageUrl && isImageUrlFailed(explicitImageUrl)));
   const imgRef = useRef<HTMLImageElement | null>(null);
-  const [isImageLoading, setIsImageLoading] = useState(true);
+  const initialImageUrl = (explicitImageUrl && !isImageUrlFailed(explicitImageUrl)) ? explicitImageUrl : autoBingUrl;
+  const [isImageLoading, setIsImageLoading] = useState(() => !isImageUrlLoaded(initialImageUrl));
 
   useEffect(() => {
     setImageError(false);
-    setUseFallbackBing(false);
+    setUseFallbackBing(Boolean(explicitImageUrl && isImageUrlFailed(explicitImageUrl)));
   }, [explicitImageUrl, product.productName]);
 
   const imageUrl = (explicitImageUrl && !useFallbackBing) ? explicitImageUrl : autoBingUrl;
 
   useLayoutEffect(() => {
-    if (imageError) {
+    if (imageError || isImageUrlLoaded(imageUrl)) {
       setIsImageLoading(false);
       return;
     }
     const el = imgRef.current;
     if (el && el.complete && el.naturalWidth > 0) {
+      markImageUrlLoaded(imageUrl);
       setIsImageLoading(false);
     } else {
       setIsImageLoading(true);
@@ -595,11 +614,14 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
   const handleImageLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
     const img = e.currentTarget;
     if (img.naturalWidth > 0) {
+      markImageUrlLoaded(imageUrl);
       setIsImageLoading(false);
     } else if (explicitImageUrl && !useFallbackBing) {
+      markImageUrlFailed(explicitImageUrl);
       setUseFallbackBing(true);
-      setIsImageLoading(true);
+      setIsImageLoading(!isImageUrlLoaded(autoBingUrl));
     } else {
+      markImageUrlFailed(imageUrl);
       setIsImageLoading(false);
       setImageError(true);
     }
@@ -607,23 +629,38 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
 
   useEffect(() => {
     if (imageError || !isImageLoading) return;
+    if (isImageUrlLoaded(imageUrl)) {
+      setIsImageLoading(false);
+      return;
+    }
     const el = imgRef.current;
     if (!el) return;
 
     if (el.complete) {
       if (el.naturalWidth > 0) {
+        markImageUrlLoaded(imageUrl);
         setIsImageLoading(false);
         return;
       }
       if (explicitImageUrl && !useFallbackBing) {
+        markImageUrlFailed(explicitImageUrl);
         setUseFallbackBing(true);
-        setIsImageLoading(true);
+        setIsImageLoading(!isImageUrlLoaded(autoBingUrl));
       } else {
+        markImageUrlFailed(imageUrl);
         setIsImageLoading(false);
         setImageError(true);
       }
       return;
     }
+
+    const pollTimer = window.setInterval(() => {
+      const cur = imgRef.current;
+      if (cur && cur.complete && cur.naturalWidth > 0) {
+        markImageUrlLoaded(imageUrl);
+        setIsImageLoading(false);
+      }
+    }, 200);
 
     let stallTimer: number | null = null;
     const startStallTimer = () => {
@@ -633,17 +670,20 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
         const cur = imgRef.current;
         if (!cur) return;
         if (cur.complete && cur.naturalWidth > 0) {
+          markImageUrlLoaded(imageUrl);
           setIsImageLoading(false);
           return;
         }
         if (explicitImageUrl && !useFallbackBing) {
+          markImageUrlFailed(explicitImageUrl);
           setUseFallbackBing(true);
-          setIsImageLoading(true);
+          setIsImageLoading(!isImageUrlLoaded(autoBingUrl));
         } else {
+          markImageUrlFailed(imageUrl);
           setIsImageLoading(false);
           setImageError(true);
         }
-      }, 6500);
+      }, 3500);
     };
 
     const observer = new IntersectionObserver(
@@ -651,6 +691,7 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
         if (entries[0]?.isIntersecting) {
           const cur = imgRef.current;
           if (cur && cur.complete && cur.naturalWidth > 0) {
+            markImageUrlLoaded(imageUrl);
             setIsImageLoading(false);
             return;
           }
@@ -663,9 +704,10 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
 
     return () => {
       observer.disconnect();
+      window.clearInterval(pollTimer);
       if (stallTimer !== null) window.clearTimeout(stallTimer);
     };
-  }, [imageUrl, imageError, isImageLoading, explicitImageUrl, useFallbackBing]);
+  }, [imageUrl, imageError, isImageLoading, explicitImageUrl, useFallbackBing, autoBingUrl]);
   const rawEndDate = extractProductEndDate(product, catalogEndDate);
   const countdownInfo = calculateDaysLeft(rawEndDate);
   const isUpcoming = Boolean((product as any)._isUpcoming);
@@ -685,6 +727,16 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
 
   const showTopLeftMarketBadge = Boolean((showMarketTextOnly && compactMarketLabel) || (!showMarketTextOnly && marketLogoUrl));
   const softBadge = getMarketSoftBadgeStyle(marketName || '', accentColor);
+  const discountBadgeText = formatDiscountBadge(product);
+  const hasCheaperBar = Boolean(cheaperAlternative || hasCheaperAlternative);
+  const cheaperLocativeText = cheaperAlternative ? formatMarketLocative(cheaperAlternative.marketName) : '';
+  const cheaperPriceRaw = cheaperAlternative ? String(cheaperAlternative.price || '').trim() : '';
+  const cheaperPriceFormatted = cheaperPriceRaw
+    ? (cheaperPriceRaw.includes('₼') ? cheaperPriceRaw : `${cheaperPriceRaw} ₼`)
+    : '';
+  const oldPriceFormatted = product.oldPrice && product.oldPrice !== '---'
+    ? (String(product.oldPrice).includes('₼') ? product.oldPrice : `${product.oldPrice} ₼`)
+    : null;
 
   return (
     <div
@@ -708,31 +760,14 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
         id={id}
         onClick={onClick}
         className={`
-        bg-white rounded-xl sm:rounded-2xl overflow-hidden transition-all duration-300
+        bg-white rounded-2xl overflow-hidden transition-all duration-200
         ${isMiniRow ? 'flex flex-row p-1.5 sm:p-2 items-center' : isPureList ? 'flex flex-row p-2 sm:p-2.5 items-center' : isRowOnMobile ? 'flex flex-row sm:flex-col p-2 sm:p-0 items-center sm:items-stretch' : 'flex flex-col'}
         h-full group relative cursor-pointer z-10
-        ${(cheaperAlternative || hasCheaperAlternative)
-          ? 'shadow-xs hover:shadow-sm border-[1.5px] border-emerald-500 hover:border-emerald-600'
-          : `shadow-2xs hover:shadow-xs border border-gray-100 hover:border-${accentColor}-200`}
+        ${hasCheaperBar
+          ? 'shadow-[0_1px_3px_rgba(0,0,0,0.03)] hover:shadow-sm border border-emerald-300/90 hover:border-emerald-400'
+          : 'shadow-[0_1px_3px_rgba(0,0,0,0.03)] hover:shadow-sm border border-gray-200/80 hover:border-gray-300'}
         ${isHighlighted ? 'ring-4 ring-yellow-400 ring-offset-2 scale-105 z-20' : ''}
       `}>
-        
-        {/* Top Right: Heart / Favorite Button */}
-        {!isAdmin && onToggleFavorite && (
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              onToggleFavorite();
-            }}
-            className={`absolute z-30 transition-colors ${isMiniRow ? 'top-1 right-1 p-0.5' : effectiveRow ? 'top-2 right-2 p-1' : isThreeColMobile ? 'top-1 right-1 sm:top-1.5 sm:right-1.5 p-1 sm:p-1.5' : 'top-1.5 right-1.5 p-1.5'} text-gray-300 hover:text-red-500`}
-            title={isFavorite ? "Yadda saxlanılanlardan çıxar" : "Yadda saxla"}
-          >
-            <Heart 
-              className={`${isMiniRow ? "w-3.5 h-3.5" : isMini ? "w-3.5 h-3.5 sm:w-4 sm:h-4" : isThreeColMobile ? "w-3.5 h-3.5 sm:w-5 sm:h-5" : "w-4 h-4 sm:w-5 sm:h-5"} ${isFavorite ? "fill-red-500 text-red-500" : "hover:text-red-400"} drop-shadow-xs`} 
-              strokeWidth={2} 
-            />
-          </button>
-        )}
 
         {isAdmin && (
           <button 
@@ -740,7 +775,7 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
               e.stopPropagation();
               if (onEdit) onEdit();
             }}
-            className="absolute z-20 bg-white/90 rounded-full shadow-xs text-gray-500 hover:text-blue-600 border border-gray-200 opacity-0 group-hover:opacity-100 transition-opacity top-1.5 left-1.5 p-0.5 sm:p-1"
+            className="absolute z-30 bg-white/95 rounded-full shadow-xs text-gray-500 hover:text-blue-600 border border-gray-200 opacity-0 group-hover:opacity-100 transition-opacity top-2.5 left-2.5 p-1"
           >
             <Edit2 className={isMini ? "w-2.5 h-2.5 sm:w-3 sm:h-3" : "w-3 h-3"} />
           </button>
@@ -750,359 +785,313 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
           <AdminIgExportButton onExportInstagram={onExportInstagram} isMini={isMini || isMiniRow} />
         )}
 
-        {/* Product Image Container */}
-        <div
-          data-search-product-image="true"
-          className={`
-          ${isMiniRow
-            ? 'w-[78px] h-[78px] min-[380px]:w-[84px] min-[380px]:h-[84px] sm:w-[92px] sm:h-[92px] md:w-[96px] md:h-[96px] lg:w-[100px] lg:h-[100px] rounded-lg shrink-0'
-            : isPureList
-              ? 'w-24 h-24 xs:w-28 xs:h-28 sm:w-28 sm:h-28 rounded-lg shrink-0'
-              : isRowOnMobile
-                ? 'w-24 h-24 xs:w-28 xs:h-28 sm:w-full sm:aspect-[6/5] rounded-lg sm:rounded-none shrink-0'
-                : isMini
-                  ? 'aspect-square w-full'
-                  : 'aspect-[6/5] w-full'}
-          relative overflow-hidden bg-gray-50 flex items-center justify-center
-        `}>
-          {!imageError && isImageLoading && (
-            <div className="absolute inset-0 z-[4] flex items-center justify-center bg-gray-50/95 pointer-events-none">
-              <div className="relative flex items-center justify-center">
-                <div className="absolute inset-0 bg-green-100 rounded-full blur-md opacity-70 animate-pulse" />
-                <ShoppingCart
-                  className={`relative ${
-                    isMiniRow || isMini
-                      ? 'w-5 h-5 sm:w-6 sm:h-6'
-                      : isThreeColMobile
-                        ? 'w-6 h-6 sm:w-7 sm:h-7'
-                        : 'w-8 h-8 sm:w-9 sm:h-9'
-                  } text-green-600 animate-spin`}
-                  strokeWidth={1.7}
-                />
-              </div>
-            </div>
-          )}
+        {/* Inner Body Wrapper: Inset Image + Details */}
+        <div className={`${
+          isMiniRow || isPureList
+            ? 'flex flex-row items-center flex-1 min-w-0 w-full'
+            : isRowOnMobile
+              ? 'flex flex-row sm:flex-col items-center sm:items-stretch flex-1 min-w-0 w-full sm:p-1.5 sm:pb-2'
+              : `flex flex-col flex-1 min-w-0 w-full ${isMini ? 'p-1.5' : isThreeColMobile ? 'p-1.5 sm:p-2' : 'p-2 sm:p-2.5'}`
+        }`}>
 
-          {!imageError ? (
-            <img 
-              ref={imgRef}
-              key={imageUrl}
-              src={imageUrl} 
-              alt={cleanName}
-              className={`w-full h-full object-contain object-center mix-blend-multiply group-hover:scale-105 transition-[transform,opacity] duration-300 ${
-                isImageLoading ? 'opacity-0' : isExpired ? 'grayscale-[55%] opacity-85' : 'opacity-100'
-              }`}
-              onLoad={handleImageLoad}
-              onError={() => {
-                if (explicitImageUrl && !useFallbackBing) {
-                  setUseFallbackBing(true);
-                  setIsImageLoading(true);
-                } else {
-                  setIsImageLoading(false);
-                  setImageError(true);
-                }
-              }}
-              loading={isMini || eagerImage ? 'eager' : 'lazy'}
-              decoding="async"
-            />
-          ) : (
-            <div className={`w-full h-full flex items-center justify-center ${isExpired ? 'bg-gray-100/70 text-gray-400 grayscale-[55%]' : `bg-${accentColor}-50 text-${accentColor}-300`} flex-col gap-1`}>
-              {getCategoryIcon(product.category, true)}
-            </div>
-          )}
-
-          {/* Soft light-gray wash overlay + diagonal BİTDİ stamp for expired products */}
-          {isExpired && (
-            <>
-              <div className="absolute inset-0 bg-gray-200/25 pointer-events-none z-[5]" />
-              <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-[15]">
-                <span
-                  className={`-rotate-12 select-none uppercase font-black tracking-widest text-red-600/90 bg-white/85 backdrop-blur-[1px] border-2 border-red-600/85 rounded-lg shadow-md leading-none ${
-                    isMini
-                      ? 'text-xs sm:text-sm px-2 py-0.5'
-                      : isListMode
-                        ? 'text-xs sm:text-sm px-2 sm:px-2.5 py-0.5'
-                        : isThreeColMobile
-                          ? 'text-xs sm:text-base md:text-lg px-2 sm:px-3 py-0.5 sm:py-1'
-                          : 'text-base sm:text-xl px-3.5 py-1'
-                  }`}
-                >
-                  BİTDİ
-                </span>
-              </div>
-            </>
-          )}
-
-          {/* Top Left: Market Badge (text or logo), Sabah badge, or cheaper alternative badge */}
-          {(showTopLeftMarketBadge || cheaperAlternative || hasCheaperAlternative || (isUpcoming && !isExpired)) && (() => {
-            const isTwoColCard = !isThreeColMobile && !isMini && !isListMode && !isRowOnMobile;
-            const hasHeartOverImage = !isAdmin && Boolean(onToggleFavorite);
-            const hasUpcomingBadge = isUpcoming && !isExpired;
-            const showCheaperBadge = Boolean(cheaperAlternative || hasCheaperAlternative);
-            const cheaperLocative = cheaperAlternative ? formatMarketLocative(cheaperAlternative.marketName) : '';
-            const cheaperPriceText = cheaperAlternative ? String(cheaperAlternative.price || '').trim() : '';
-            const topLeftMaxWidth = hasHeartOverImage
-              ? isListMode
-                ? 'max-w-[calc(100%-0.5rem)]'
+          {/* Product Image Container */}
+          <div
+            data-search-product-image="true"
+            className={`
+            ${isMiniRow
+              ? 'w-[78px] h-[78px] min-[380px]:w-[84px] min-[380px]:h-[84px] sm:w-[92px] sm:h-[92px] md:w-[96px] md:h-[96px] lg:w-[100px] lg:h-[100px] rounded-xl shrink-0'
+              : isPureList
+                ? 'w-24 h-24 xs:w-28 xs:h-28 sm:w-28 sm:h-28 rounded-xl shrink-0'
                 : isRowOnMobile
-                  ? 'max-w-[calc(100%-0.5rem)] sm:max-w-[calc(100%-3rem)]'
-                  : 'max-w-[calc(100%-2rem)] sm:max-w-[calc(100%-3rem)]'
-              : 'max-w-[calc(100%-0.5rem)]';
-
-            const cheaperBadgeNode = showCheaperBadge ? (
-              isTwoColCard ? (
-                <span className="font-black text-emerald-700 leading-none tracking-tight select-none drop-shadow-[0_1px_1px_rgba(255,255,255,0.95)] text-[10.5px] sm:text-xs whitespace-nowrap">
-                  {cheaperAlternative ? `${cheaperLocative} ${cheaperPriceText}` : 'Daha Ucuzu Var'}
-                </span>
-              ) : (
-                <div
-                  className={`flex flex-col items-start text-left font-black text-emerald-700 leading-[1.05] tracking-tight select-none drop-shadow-[0_1px_1px_rgba(255,255,255,0.95)] ${
-                    isThreeColMobile
-                      ? 'text-[9.5px] min-[380px]:text-[10.5px] sm:text-xs'
-                      : isMini
-                        ? 'text-[9px] sm:text-[10px]'
-                        : 'text-[10.5px] sm:text-xs'
-                  }`}
-                >
-                  {cheaperAlternative ? (
-                    <>
-                      <span>{cheaperLocative}</span>
-                      <span>{cheaperPriceText}</span>
-                    </>
-                  ) : (
-                    <>
-                      <span>Daha</span>
-                      <span>Ucuzu</span>
-                      <span>Var</span>
-                    </>
-                  )}
-                </div>
-              )
-            ) : null;
-
-            const marketBadgeNode = !showCheaperBadge && showMarketTextOnly && compactMarketLabel ? (
-              <span
-                className={`${isMini ? 'text-[9px] sm:text-[10px]' : isThreeColMobile ? 'text-[9.5px] sm:text-[11px]' : 'text-[10px] sm:text-[11px]'} font-black text-gray-800 bg-white/90 px-1.5 py-0.5 rounded-md border border-gray-200/80 leading-none tracking-tight shadow-2xs truncate max-w-full`}
-                title={marketName || compactMarketLabel}
-              >
-                {compactMarketLabel}
-              </span>
-            ) : !showMarketTextOnly && marketLogoUrl ? (
-              <div 
-                className={`${isMini ? 'w-5 h-5 sm:w-6 sm:h-6' : isThreeColMobile ? 'w-5 h-5 sm:w-7 sm:h-7' : 'w-6 h-6 sm:w-7 sm:h-7'} rounded-lg bg-white/95 backdrop-blur-xs p-0.5 shadow-sm border border-gray-100 flex items-center justify-center overflow-hidden shrink-0`}
-                title={marketName || "Market"}
-              >
-                <img src={marketLogoUrl} alt={marketName || "Market"} className="w-full h-full object-contain" />
+                  ? 'w-24 h-24 xs:w-28 xs:h-28 sm:w-full sm:aspect-square rounded-xl shrink-0'
+                  : 'aspect-square w-full rounded-xl'}
+            relative overflow-hidden bg-[#f4f6f5] flex items-center justify-center p-1.5 sm:p-2
+          `}>
+            {!imageError && isImageLoading && (
+              <div className="absolute inset-0 z-[4] pointer-events-none overflow-hidden bg-sky-100/80 backdrop-blur-sm animate-pulse" aria-hidden="true">
+                <div className="w-full h-full bg-gradient-to-br from-sky-200/85 via-blue-100/75 to-indigo-100/70 blur-md scale-110" />
               </div>
-            ) : null;
+            )}
 
-            const upcomingBadgeNode = hasUpcomingBadge ? (
-              <span
-                className={`bg-emerald-600 text-white font-black rounded-md shadow-xs tracking-tight leading-none flex items-center shrink-0 select-none ${
-                  isThreeColMobile
-                    ? 'text-[9px] sm:text-[11px] px-1.5 py-0.5'
-                    : isMini
-                      ? 'text-[8.5px] sm:text-[10px] px-1.5 py-0.5'
-                      : 'text-[10px] sm:text-[11px] md:text-xs px-1.5 sm:px-2 py-0.5'
+            {!imageError ? (
+              <img 
+                ref={imgRef}
+                key={imageUrl}
+                src={imageUrl} 
+                alt={cleanName}
+                className={`w-full h-full object-contain object-center mix-blend-multiply group-hover:scale-105 transition-[transform,opacity,filter] duration-300 ${
+                  isImageLoading ? 'opacity-0 blur-sm' : isExpired ? 'grayscale-[55%] opacity-85 blur-none' : 'opacity-100 blur-none'
                 }`}
-              >
-                Sabah
-              </span>
-            ) : null;
-
-            return (
-              <div
-                className={`absolute ${isMini ? 'top-1 left-1' : 'top-1 left-1 sm:top-1.5 sm:left-1.5'} z-20 flex ${
-                  isTwoColCard ? 'flex-col items-start gap-1' : 'flex-row items-start gap-1'
-                } pointer-events-none ${topLeftMaxWidth}`}
-              >
-                {isTwoColCard ? (
-                  <>
-                    {cheaperBadgeNode}
-                    {marketBadgeNode}
-                    {upcomingBadgeNode}
-                  </>
-                ) : (
-                  <>
-                    {upcomingBadgeNode}
-                    {marketBadgeNode}
-                    {cheaperBadgeNode}
-                  </>
-                )}
+                onLoad={handleImageLoad}
+                onError={() => {
+                  if (explicitImageUrl && !useFallbackBing) {
+                    markImageUrlFailed(explicitImageUrl);
+                    setUseFallbackBing(true);
+                    setIsImageLoading(!isImageUrlLoaded(autoBingUrl));
+                  } else {
+                    markImageUrlFailed(imageUrl);
+                    setIsImageLoading(false);
+                    setImageError(true);
+                  }
+                }}
+                loading={isMini || eagerImage ? 'eager' : 'lazy'}
+                decoding="async"
+              />
+            ) : (
+              <div className={`w-full h-full flex items-center justify-center ${isExpired ? 'bg-gray-100/70 text-gray-400 grayscale-[55%]' : `bg-${accentColor}-50 text-${accentColor}-300`} flex-col gap-1`}>
+                {getCategoryIcon(product.category, true)}
               </div>
-            );
-          })()}
+            )}
 
-          {/* Countdown Badge: Left-center in 2-col mode; bottom-left in 3-col mode; bottom-left icon badge in mini/list modes */}
-          {!isUpcoming && !hideCountdown && countdownInfo && countdownInfo.daysLeft >= 0 && (
-            !isMini && !isListMode && !isRowOnMobile ? (
+            {/* Soft light-gray wash overlay + diagonal BİTDİ stamp for expired products */}
+            {isExpired && (
+              <>
+                <div className="absolute inset-0 bg-gray-200/25 pointer-events-none z-[5]" />
+                <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-[15]">
+                  <span
+                    className={`-rotate-12 select-none uppercase font-black tracking-widest text-red-600/90 bg-white/85 backdrop-blur-[1px] border-2 border-red-600/85 rounded-lg shadow-md leading-none ${
+                      isMini
+                        ? 'text-xs sm:text-sm px-2 py-0.5'
+                        : isListMode
+                          ? 'text-xs sm:text-sm px-2 sm:px-2.5 py-0.5'
+                          : isThreeColMobile
+                            ? 'text-xs sm:text-base md:text-lg px-2 sm:px-3 py-0.5 sm:py-1'
+                            : 'text-base sm:text-xl px-3.5 py-1'
+                    }`}
+                  >
+                    BİTDİ
+                  </span>
+                </div>
+              </>
+            )}
+
+            {/* Top-Left Inside Image Box: Red -XX% pill, Sabah badge, or Market badge */}
+            {(discountBadgeText || showTopLeftMarketBadge || (isUpcoming && !isExpired)) && (
+              <div className={`absolute ${isMini ? 'top-1 left-1' : 'top-1.5 left-1.5'} z-20 flex flex-col items-start gap-1 pointer-events-none max-w-[calc(100%-2.25rem)]`}>
+                {discountBadgeText && (
+                  <span
+                    className={`inline-flex items-center justify-center rounded-full bg-red-500 text-white font-extrabold leading-none tracking-tight shadow-2xs tabular-nums whitespace-nowrap select-none ${
+                      isMiniRow || isMini
+                        ? 'text-[9px] sm:text-[10px] px-1.5 py-[2.5px]'
+                        : isThreeColMobile
+                          ? 'text-[9.5px] min-[380px]:text-[10px] sm:text-[11px] px-1.5 sm:px-2 py-[3px] sm:py-1'
+                          : 'text-[10.5px] sm:text-xs px-2 py-1'
+                    }`}
+                  >
+                    {discountBadgeText}
+                  </span>
+                )}
+                {isUpcoming && !isExpired && (
+                  <span
+                    className={`bg-emerald-600 text-white font-extrabold rounded-full shadow-xs tracking-tight leading-none flex items-center shrink-0 select-none ${
+                      isThreeColMobile
+                        ? 'text-[9px] sm:text-[10.5px] px-1.5 py-0.5'
+                        : isMini
+                          ? 'text-[8.5px] sm:text-[10px] px-1.5 py-0.5'
+                          : 'text-[10px] sm:text-[11px] px-2 py-0.5'
+                    }`}
+                  >
+                    Sabah
+                  </span>
+                )}
+                {showMarketTextOnly && compactMarketLabel ? (
+                  <span
+                    className={`${isMini ? 'text-[8.5px] sm:text-[9.5px]' : isThreeColMobile ? 'text-[9px] sm:text-[10.5px]' : 'text-[9.5px] sm:text-[11px]'} font-extrabold text-[#141715] bg-white/95 px-1.5 py-0.5 rounded-full border border-gray-200/80 leading-none tracking-tight shadow-2xs truncate max-w-full`}
+                    title={marketName || compactMarketLabel}
+                  >
+                    {compactMarketLabel}
+                  </span>
+                ) : !showMarketTextOnly && marketLogoUrl ? (
+                  <div 
+                    className={`${isMini ? 'w-5 h-5' : isThreeColMobile ? 'w-5 h-5 sm:w-6 sm:h-6' : 'w-6 h-6 sm:w-7 sm:h-7'} rounded-lg bg-white/95 p-0.5 shadow-xs border border-gray-200/70 flex items-center justify-center overflow-hidden shrink-0`}
+                    title={marketName || "Market"}
+                  >
+                    <img src={marketLogoUrl} alt={marketName || "Market"} className="w-full h-full object-contain" />
+                  </div>
+                ) : null}
+              </div>
+            )}
+
+            {/* Bottom-Left Inside Image Box: Countdown Pill */}
+            {!isUpcoming && !hideCountdown && countdownInfo && countdownInfo.daysLeft >= 0 && (
               <div
-                className={`absolute left-0 ${
-                  isThreeColMobile ? 'bottom-1 sm:bottom-1.5' : 'top-1/2 -translate-y-1/2'
-                } z-10 pointer-events-none`}
-                title={`Bitmə tarixi: ${countdownInfo.formattedDate} (${countdownInfo.daysLeft === 0 ? 'Bu gün bitir' : `${countdownInfo.daysLeft} gün qaldı`})`}
+                className={`absolute ${isMini ? 'bottom-1 left-1' : 'bottom-1.5 left-1.5'} z-20 pointer-events-none ${!isAdmin && onToggleFavorite && !isMiniRow && !isPureList ? 'max-w-[calc(100%-2.4rem)]' : 'max-w-[calc(100%-0.75rem)]'}`}
+                title={`Bitmə tarixi: ${countdownInfo.formattedDate} (${countdownInfo.daysLeft === 1 ? 'Son gün' : `${countdownInfo.daysLeft} gün qaldı`})`}
               >
                 <span
-                  className={`inline-flex items-center bg-yellow-500/80 backdrop-blur-[2px] text-white border-y border-r border-yellow-400/60 font-black rounded-r-md shadow-sm tracking-tight leading-none whitespace-nowrap select-none ${
-                    isThreeColMobile
-                      ? 'text-[10px] min-[380px]:text-[10.5px] sm:text-[12.5px] pl-1 pr-1.5 sm:pl-2 sm:pr-2.5 py-0.5 sm:py-1.5'
-                      : 'text-xs min-[380px]:text-[12.5px] sm:text-[13px] pl-1.5 pr-2 sm:pl-2 sm:pr-2.5 py-1 sm:py-1.5'
+                  className={`inline-flex items-center gap-1 font-extrabold rounded-full shadow-xs tracking-tight leading-none whitespace-nowrap select-none ${
+                    countdownInfo.daysLeft <= 1
+                      ? 'bg-red-500 text-white'
+                      : 'bg-amber-400 text-gray-950'
+                  } ${
+                    isMiniRow || isMini
+                      ? 'text-[9px] sm:text-[10px] px-1.5 py-[3px]'
+                      : isThreeColMobile
+                        ? 'text-[9px] min-[380px]:text-[9.5px] sm:text-[11px] px-1.5 sm:px-2 py-[3px] sm:py-1'
+                        : 'text-[10px] sm:text-[11.5px] px-2 py-1'
                   }`}
                 >
-                  <span className="drop-shadow-[0_1px_1px_rgba(0,0,0,0.3)]">
-                    {countdownInfo.daysLeft === 0 ? 'Bu gün bitir' : `${countdownInfo.daysLeft} günə bitir`}
+                  {(isMini || isListMode) && (
+                    <Clock className="w-2.5 h-2.5 shrink-0" strokeWidth={2.5} />
+                  )}
+                  <span className="truncate">
+                    {(isMini || isListMode)
+                      ? (countdownInfo.daysLeft <= 1 ? 'Son' : countdownInfo.daysLeft)
+                      : (countdownInfo.daysLeft <= 1 ? 'Son gün' : `${countdownInfo.daysLeft} günə bitir`)}
                   </span>
                 </span>
               </div>
-            ) : (
-              <div className="absolute bottom-1 left-1 sm:bottom-1.5 sm:left-1.5 z-10 flex flex-col items-start gap-1 pointer-events-none">
-                <div
-                  className={`inline-flex items-center gap-1 font-black rounded-md shadow-md tracking-tight leading-none select-none ${
-                    countdownInfo.daysLeft <= 1
-                      ? 'bg-red-600 text-white'
-                      : 'bg-amber-400 text-gray-950'
-                  } ${
-                    isThreeColMobile
-                      ? 'text-[10.5px] sm:text-xs md:text-[13px] px-1.5 sm:px-2 py-0.5 sm:py-1'
-                      : isMini
-                        ? 'text-[10px] sm:text-xs px-2 py-0.5'
-                        : 'text-xs sm:text-[13px] px-2 sm:px-2.5 py-0.5 sm:py-1'
-                  }`}
-                  title={`Bitmə tarixi: ${countdownInfo.formattedDate} (${countdownInfo.daysLeft === 0 ? 'Bu gün bitir' : `${countdownInfo.daysLeft} gün qaldı`})`}
-                >
-                  <Clock
-                    className={`${
-                      isThreeColMobile
-                        ? 'w-2.5 h-2.5 sm:w-3.5 sm:h-3.5'
-                        : isMini
-                          ? 'w-2.5 h-2.5 sm:w-3 sm:h-3'
-                          : 'w-3 h-3 sm:w-3.5 sm:h-3.5'
-                    } shrink-0`}
-                    strokeWidth={2.5}
-                  />
-                  <span>{countdownInfo.daysLeft >= 1 ? countdownInfo.daysLeft : 'Son'}</span>
-                </div>
-              </div>
-            )
-          )}
+            )}
 
-          {/* Bottom Right: Quantity/Weight Badge (shown next to product name in 3-col mode) */}
-          {!isThreeColMobile && quantityBadge && (
-            <div 
-              className={`absolute bottom-1 right-1 sm:bottom-1.5 sm:right-1.5 z-10 bg-black text-white font-black ${isMiniRow ? 'text-[8.5px] sm:text-[10px] px-1.5 py-0.5' : isMini ? 'text-[10px] sm:text-xs px-2 py-0.5' : 'text-xs sm:text-[13px] px-2 sm:px-2.5 py-0.5 sm:py-1'} rounded-md shadow-md tracking-tight leading-none select-none pointer-events-none`}
-              title={`Miqdar / Çəki: ${quantityBadge}`}
-            >
-              {quantityBadge}
-            </div>
-          )}
-        </div>
+            {/* Bottom-Right (or Top-Right in list rows): Circular + / Check Quick Toggle */}
+            {!isAdmin && onToggleFavorite && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleFavorite();
+                }}
+                aria-label={isFavorite ? "Siyahıdan çıxar" : "Siyahıya əlavə et"}
+                className={`absolute z-30 ${
+                  (isMiniRow || isPureList)
+                    ? 'top-1 right-1 w-6 h-6'
+                    : isMini
+                      ? 'bottom-1 right-1 w-5.5 h-5.5'
+                      : isThreeColMobile
+                        ? 'bottom-1 right-1 sm:bottom-1.5 sm:right-1.5 w-6 h-6 sm:w-7 sm:h-7'
+                        : 'bottom-1.5 right-1.5 w-7 h-7 sm:w-8 sm:h-8'
+                } rounded-full flex items-center justify-center shadow-xs border transition-all active:scale-90 cursor-pointer ${
+                  isFavorite
+                    ? 'bg-[#141715] text-white border-[#141715]'
+                    : 'bg-white/95 hover:bg-white text-[#141715] border-gray-200/90'
+                }`}
+              >
+                {isFavorite ? (
+                  <Check className={`${isMini || isMiniRow ? 'w-3 h-3' : 'w-3.5 h-3.5 sm:w-4 sm:h-4'}`} strokeWidth={2.75} />
+                ) : (
+                  <Plus className={`${isMini || isMiniRow ? 'w-3 h-3' : 'w-3.5 h-3.5 sm:w-4 sm:h-4'}`} strokeWidth={2.5} />
+                )}
+              </button>
+            )}
+          </div>
 
-      {/* Content Area */}
-      <div className={`${
-        isMiniRow
-          ? 'flex-1 min-w-0 pl-2 sm:pl-2.5 py-0.5 flex flex-col justify-between h-full'
-          : isPureList
-            ? 'flex-1 min-w-0 pl-3.5 p-1 flex flex-col justify-between h-full'
-            : isRowOnMobile
-              ? 'flex-1 min-w-0 pl-3.5 sm:pl-2.5 p-1 sm:p-2.5 flex flex-col justify-between h-full'
-              : isThreeColMobile
-                ? 'px-1.5 pt-1 pb-1.5 sm:px-2 sm:pt-1.5 sm:pb-1.5 flex-1 flex flex-col justify-between'
-                : `${isMini ? 'p-2 sm:p-2.5' : 'p-2 sm:p-2.5'} flex-1 flex flex-col justify-between`
-      }`}>
-        <div>
+          {/* Content Area Below / Side of Image */}
           <div className={`${
             isMiniRow
-              ? 'min-h-0 pr-3.5'
+              ? 'flex-1 min-w-0 pl-2 sm:pl-2.5 py-0.5 flex flex-col justify-between h-full'
               : isPureList
-                ? 'min-h-0 pr-6'
+                ? 'flex-1 min-w-0 pl-3.5 p-1 flex flex-col justify-between h-full'
                 : isRowOnMobile
-                  ? 'min-h-0 sm:min-h-[2.65rem] pr-6 sm:pr-0'
-                  : isThreeColMobile
-                    ? 'min-h-0'
-                    : isMini
-                      ? 'min-h-[2.2rem] sm:min-h-[2.45rem]'
-                      : 'min-h-[3.2rem] sm:min-h-[3.6rem]'
-          } flex items-start`}>
-            <WholeWordsTitle
-              text={isThreeColMobile && quantityBadge ? cleanName : product.productName}
-              maxLines={isMiniRow || (!isThreeColMobile && !isMini && !isPureList && !isRowOnMobile) ? 3 : 2}
-              className={`font-bold text-gray-900 ${
+                  ? 'flex-1 min-w-0 pl-3 sm:pl-0.5 pt-0 sm:pt-2 px-0.5 flex flex-col justify-between h-full'
+                  : 'pt-2 px-0.5 pb-0.5 flex-1 flex flex-col justify-between'
+          }`}>
+            <div>
+              <div className={`${
                 isMiniRow
-                  ? 'leading-[1.16] text-[13px] min-[380px]:text-[13.5px] sm:text-[14.5px] md:text-[15px]'
+                  ? 'min-h-0'
                   : isPureList
-                    ? 'leading-[1.22] text-[15.5px] min-[380px]:text-[16.5px] sm:text-lg'
+                    ? 'min-h-0'
                     : isRowOnMobile
-                      ? 'leading-[1.22] text-[15.5px] min-[380px]:text-[16.5px] sm:text-sm md:text-[15px]'
+                      ? 'min-h-0 sm:min-h-[2.45rem]'
+                      : 'min-h-0'
+              } flex items-start`}>
+                <WholeWordsTitle
+                  text={quantityBadge ? cleanName : product.productName}
+                  maxLines={2}
+                  className={`font-bold text-[#141715] tracking-tight ${
+                    isMiniRow
+                      ? 'leading-[1.2] text-[13px] min-[380px]:text-[13.5px] sm:text-[14.5px]'
+                      : isPureList
+                        ? 'leading-[1.22] text-[15px] min-[380px]:text-[16px] sm:text-lg'
+                        : isRowOnMobile
+                          ? 'leading-[1.22] text-[15px] sm:text-sm md:text-[15px]'
+                          : isThreeColMobile
+                            ? 'leading-[1.24] text-[12px] min-[380px]:text-[12.5px] sm:text-[14px] min-h-[2.48em]'
+                            : isMini
+                              ? 'leading-[1.22] text-xs sm:text-[13px] min-h-[2.44em]'
+                              : 'leading-[1.24] text-[14.5px] min-[380px]:text-[15.5px] sm:text-[16.5px] min-h-[2.48em]'
+                  }`}
+                />
+              </div>
+
+              {/* Quantity/Weight Subtitle */}
+              <div className="mt-0.5 leading-none flex items-center">
+                {quantityBadge ? (
+                  <span
+                    className={`font-medium text-gray-400 tracking-tight leading-tight truncate ${
+                      isThreeColMobile ? 'text-[10.5px] min-[380px]:text-[11px] sm:text-xs' : 'text-[11px] sm:text-xs'
+                    }`}
+                    title={`Miqdar / Çəki: ${quantityBadge}`}
+                  >
+                    {quantityBadge}
+                  </span>
+                ) : (
+                  <span
+                    aria-hidden="true"
+                    className={`leading-tight opacity-0 select-none pointer-events-none ${
+                      isThreeColMobile ? 'text-[10.5px] min-[380px]:text-[11px] sm:text-xs' : 'text-[11px] sm:text-xs'
+                    }`}
+                  >
+                    &nbsp;
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Price Row */}
+            <div className={`${isMiniRow ? 'mt-1' : isThreeColMobile ? 'mt-1.5' : isMini ? 'mt-1.5' : 'mt-2'} flex flex-nowrap items-baseline ${isThreeColMobile || isMiniRow ? 'gap-x-1 sm:gap-x-1.5' : 'gap-x-1.5'} overflow-hidden min-w-0`}>
+              <span className={`font-extrabold ${isExpired ? 'text-gray-400' : 'text-[#141715]'} leading-none tabular-nums tracking-tight ${
+                isMiniRow
+                  ? 'text-[14.5px] min-[380px]:text-[15.5px] sm:text-base'
+                  : isPureList
+                    ? 'text-lg min-[380px]:text-xl'
+                    : isRowOnMobile
+                      ? 'text-lg sm:text-base'
                       : isThreeColMobile
-                        ? 'leading-[1.16] text-[12.5px] min-[380px]:text-[13px] sm:text-sm md:text-[15px] min-h-[2.34em]'
+                        ? 'text-[14px] min-[380px]:text-[15px] min-[400px]:text-[16px] sm:text-[18px]'
                         : isMini
-                          ? 'leading-[1.22] text-xs sm:text-[13px]'
-                          : 'leading-[1.18] text-[17px] min-[380px]:text-[18.5px] sm:text-xl md:text-[22px]'
-              }`}
-            />
-          </div>
-        </div>
-        
-        {/* Price Row (in 3-col mode, plain black gramaj sits on top-left directly above the side-by-side prices) */}
-        <div className={`${isMiniRow ? 'mt-1 pt-1' : isThreeColMobile ? 'mt-1 pt-1' : isMini ? 'mt-1.5 sm:mt-2 pt-1.5' : 'mt-2 pt-1.5'} border-t border-gray-100 flex ${isThreeColMobile ? 'flex-col items-stretch gap-0.5' : 'items-center justify-between gap-1'}`}>
-          {isThreeColMobile && (
-            <div className="text-left leading-none flex items-center">
-              {quantityBadge ? (
-                <span
-                  className="inline-block text-[10.5px] min-[380px]:text-[11px] sm:text-xs font-extrabold text-black tracking-tight leading-none whitespace-nowrap select-none"
-                  title={`Miqdar / Çəki: ${quantityBadge}`}
-                >
-                  {quantityBadge}
-                </span>
-              ) : (
-                <span
-                  aria-hidden="true"
-                  className="inline-block text-[10.5px] min-[380px]:text-[11px] sm:text-xs font-extrabold tracking-tight leading-none opacity-0 select-none pointer-events-none"
-                >
-                  &nbsp;
+                          ? 'text-[14px] sm:text-base'
+                          : 'text-[16.5px] sm:text-[19px]'
+              } shrink-0 whitespace-nowrap`}>
+                {product.newPrice} <span className="text-[0.86em] font-bold">₼</span>
+              </span>
+              {oldPriceFormatted && (
+                <span className={`text-gray-400 line-through leading-none font-medium tabular-nums ${
+                  isMiniRow
+                    ? 'text-[10px] sm:text-xs'
+                    : isPureList
+                      ? 'text-xs sm:text-sm'
+                      : isRowOnMobile
+                        ? 'text-xs sm:text-sm'
+                        : isThreeColMobile
+                          ? 'text-[10px] min-[380px]:text-[10.5px] sm:text-xs'
+                          : isMini
+                            ? 'text-[10.5px] sm:text-xs'
+                            : 'text-xs sm:text-[13px]'
+                } shrink-0 whitespace-nowrap truncate`}>
+                  {oldPriceFormatted}
                 </span>
               )}
             </div>
-          )}
-          {/* Left: Prices */}
-          <div className={isMini && !isMiniRow ? 'flex flex-col items-start justify-center gap-0.5 min-h-[2.4rem] sm:min-h-[2.7rem] min-w-0' : `flex ${isThreeColMobile ? 'flex-nowrap overflow-hidden' : 'flex-wrap'} items-baseline ${isThreeColMobile || isMiniRow ? 'gap-x-1 sm:gap-x-1.5' : 'gap-x-1.5'} gap-y-0.5 min-w-0`}>
-            <span className={`font-black ${isExpired ? 'text-gray-500' : 'text-emerald-600'} leading-none ${
-              isMiniRow
-                ? 'text-[15px] min-[380px]:text-[16px] sm:text-lg'
-                : isPureList
-                  ? 'text-xl min-[380px]:text-2xl'
-                  : isRowOnMobile
-                    ? 'text-xl min-[380px]:text-2xl sm:text-xl'
-                    : isThreeColMobile
-                      ? 'text-[15.5px] min-[380px]:text-[17px] min-[400px]:text-[18.5px] sm:text-[21px]'
-                      : isMini
-                        ? 'text-[15px] sm:text-lg'
-                        : 'text-lg sm:text-xl'
-            } shrink-0 whitespace-nowrap`}>
-              {product.newPrice} <span className="text-[0.8em] font-bold">₼</span>
-            </span>
-            {product.oldPrice && product.oldPrice !== '---' && (
-              <span className={`text-red-500 line-through leading-none font-semibold ${
-                isMiniRow
-                  ? 'text-[10px] min-[380px]:text-[11px] sm:text-xs'
-                  : isPureList
-                    ? 'text-xs min-[380px]:text-sm'
-                    : isRowOnMobile
-                      ? 'text-xs min-[380px]:text-sm sm:text-sm'
-                      : isThreeColMobile
-                        ? 'text-[10px] min-[380px]:text-[10.5px] min-[400px]:text-[11.5px] sm:text-sm'
-                        : isMini
-                          ? 'text-[11px] sm:text-xs'
-                          : 'text-xs sm:text-sm'
-              } shrink-0 whitespace-nowrap`}>
-                {product.oldPrice}
-              </span>
-            )}
           </div>
         </div>
+
+        {/* Flush Soft-Mint Footer Bar for Cheaper Alternative */}
+        {hasCheaperBar && (
+          <div
+            className={`w-full bg-[#dcfce7] text-[#15803d] flex items-center justify-center gap-0.5 font-bold tracking-tight leading-none whitespace-nowrap overflow-hidden shrink-0 ${
+              isThreeColMobile || isMini
+                ? 'px-1.5 py-1 sm:py-1.5 text-[9.5px] min-[380px]:text-[10px] sm:text-[11px]'
+                : 'px-2 py-1.5 text-[11px] sm:text-xs'
+            }`}
+          >
+            <span className="truncate">
+              {cheaperAlternative ? `↓ ${cheaperLocativeText} ${cheaperPriceFormatted}` : '↓ Daha ucuzu var'}
+            </span>
+          </div>
+        )}
       </div>
     </div>
-  </div>
   );
 };
 

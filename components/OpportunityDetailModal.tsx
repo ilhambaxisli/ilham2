@@ -788,7 +788,7 @@ const OpportunityDetailModalContent: React.FC<OpportunityDetailModalProps> = ({
                                   <span>
                                     {bestCountdown.daysLeft < 0
                                       ? 'Bitib'
-                                      : bestCountdown.daysLeft === 0
+                                      : bestCountdown.daysLeft <= 1
                                         ? 'Son gün'
                                         : `${bestCountdown.daysLeft} gün`}
                                   </span>

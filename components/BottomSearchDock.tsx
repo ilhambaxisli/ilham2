@@ -95,45 +95,53 @@ const BottomSearchDock: React.FC<BottomSearchDockProps> = ({
   return (
     <div
       style={{ bottom: `${keyboardBottomOffset}px` }}
-      className="fixed left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-gray-200/90 shadow-[0_-4px_25px_rgba(0,0,0,0.08)]"
+      className="fixed left-0 right-0 z-40 pointer-events-none"
     >
-      <div className="max-w-3xl md:max-w-4xl mx-auto px-2.5 sm:px-6 py-2.5 sm:py-3">
-        <div className="flex items-center gap-2 sm:gap-2.5 w-full">
+      <div className="max-w-3xl md:max-w-4xl mx-auto px-2.5 sm:px-6 pb-2.5 sm:pb-3.5 pt-1">
+        <div
+          className="pointer-events-auto flex items-center gap-2 w-full rounded-[24px] p-1.5 sm:p-2 bg-[#161917]/95 backdrop-blur-md border border-white/10 shadow-[0_12px_32px_rgba(15,23,18,0.34)]"
+        >
           {/* Sol: Səbət ikonu (Seçilənlər) */}
           <button
             type="button"
             onClick={() => onShowFavoritesChange(!showFavorites)}
             className={`
-              relative flex items-center justify-center w-12 h-12 sm:w-14 sm:h-14 rounded-2xl border transition-all shrink-0 cursor-pointer select-none
+              relative flex items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-[18px] transition-all shrink-0 cursor-pointer select-none active:scale-95
               ${showFavorites
-                ? 'bg-emerald-50 border-emerald-300 text-emerald-700 shadow-inner'
-                : 'bg-gray-50/90 hover:bg-gray-100 border-gray-200 text-gray-600 active:scale-95'
+                ? 'bg-[#c8f135] text-[#141715] shadow-md shadow-[#c8f135]/20'
+                : 'bg-[#252926] hover:bg-[#2f3430] text-white/90 border border-white/5'
               }
             `}
             title="Seçilənlər"
             aria-label="Seçilənlər"
           >
             <ShoppingBasket
-              className={`w-5 h-5 sm:w-6 sm:h-6 shrink-0 ${
-                showFavorites ? 'text-emerald-600' : 'text-gray-600'
+              className={`w-5 h-5 sm:w-[22px] sm:h-[22px] shrink-0 ${
+                showFavorites ? 'text-[#141715]' : 'text-white'
               }`}
               strokeWidth={2.2}
             />
             {favoritesCount > 0 && (
-              <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 flex items-center justify-center bg-emerald-600 text-white text-[10px] font-bold rounded-full border-2 border-white leading-none shadow-xs">
+              <span
+                className={`absolute -top-1 -right-1 min-w-[19px] h-[19px] px-1 flex items-center justify-center text-[10px] font-black rounded-full border-2 border-[#161917] leading-none tabular-nums shadow-xs ${
+                  showFavorites
+                    ? 'bg-[#141715] text-[#c8f135]'
+                    : 'bg-[#c8f135] text-[#141715]'
+                }`}
+              >
                 {favoritesCount}
               </span>
             )}
           </button>
 
-          {/* Orta: Açıq, birbaşa yazıla bilən axtarış sahəsi */}
+          {/* Orta: Qaranlıq axtarış sahəsi */}
           <form
             onSubmit={handleSearchSubmit}
             className={`
-              relative flex-1 min-w-0 h-12 sm:h-14 rounded-2xl border transition-all
+              relative flex-1 min-w-0 h-11 sm:h-12 rounded-[18px] transition-all border
               ${hasActiveSearch
-                ? 'border-emerald-400/90 bg-white ring-2 ring-emerald-500/15 shadow-sm'
-                : 'border-gray-200 bg-gray-50/90 focus-within:bg-white focus-within:border-emerald-400/90 focus-within:ring-2 focus-within:ring-emerald-500/15 focus-within:shadow-sm'
+                ? 'border-[#c8f135]/70 bg-[#252926] ring-2 ring-[#c8f135]/20'
+                : 'border-white/5 bg-[#252926] focus-within:bg-[#2a2f2b] focus-within:border-[#c8f135]/70 focus-within:ring-2 focus-within:ring-[#c8f135]/20'
               }
             `}
           >
@@ -148,7 +156,7 @@ const BottomSearchDock: React.FC<BottomSearchDockProps> = ({
                   e.currentTarget.blur();
                 }
               }}
-              className={`block w-full h-full pl-3.5 sm:pl-4 ${searchQuery ? 'pr-10' : 'pr-3.5 sm:pr-4'} bg-transparent border-none focus:outline-hidden text-gray-900 placeholder-gray-400 text-sm sm:text-base rounded-2xl font-medium appearance-none [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden`}
+              className={`block w-full h-full pl-3.5 sm:pl-4 ${searchQuery ? 'pr-10' : 'pr-3.5 sm:pr-4'} bg-transparent border-none focus:outline-hidden text-white placeholder-gray-400 text-sm sm:text-[15px] rounded-[18px] font-medium appearance-none [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden`}
               placeholder="Məhsul axtar..."
             />
             {searchQuery && (
@@ -162,7 +170,7 @@ const BottomSearchDock: React.FC<BottomSearchDockProps> = ({
                     inputRef.current?.focus();
                   }
                 }}
-                className="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-400 hover:text-gray-700 transition-colors cursor-pointer"
+                className="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-400 hover:text-white transition-colors cursor-pointer"
                 title="Axtarışı təmizlə"
                 aria-label="Axtarışı təmizlə"
               >
@@ -171,21 +179,15 @@ const BottomSearchDock: React.FC<BottomSearchDockProps> = ({
             )}
           </form>
 
-          {/* Sağ: Axtarış ikonu düyməsi */}
+          {/* Sağ: Açıq yaşıl (lime) axtarış düyməsi */}
           <button
             type="button"
             onClick={handleRightSearchButtonClick}
-            className={`
-              relative flex items-center justify-center w-12 h-12 sm:w-14 sm:h-14 rounded-2xl border transition-all shrink-0 cursor-pointer select-none active:scale-95
-              ${hasActiveSearch
-                ? 'bg-emerald-600 border-emerald-600 text-white shadow-md shadow-emerald-600/20'
-                : 'bg-gray-900 hover:bg-gray-800 border-gray-900 text-white shadow-sm'
-              }
-            `}
+            className="relative flex items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-[#c8f135] hover:bg-[#d3f752] text-[#141715] transition-all shrink-0 cursor-pointer select-none active:scale-95 shadow-md shadow-[#c8f135]/15"
             title="Məhsul axtar"
             aria-label="Məhsul axtar"
           >
-            <Search className="w-5 h-5 sm:w-6 sm:h-6" strokeWidth={2.5} />
+            <Search className="w-5 h-5 sm:w-[22px] sm:h-[22px]" strokeWidth={2.5} />
           </button>
         </div>
       </div>
@@ -194,3 +196,4 @@ const BottomSearchDock: React.FC<BottomSearchDockProps> = ({
 };
 
 export default BottomSearchDock;
+

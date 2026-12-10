@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ShoppingCart } from 'lucide-react';
 
 interface HtmlAdFrameProps {
   html: string;
@@ -56,11 +55,9 @@ const HtmlAdFrame: React.FC<HtmlAdFrameProps> = ({
   return (
     <div className="relative flex-1 self-stretch min-h-0 w-full h-full overflow-hidden">
       {isFrameLoading && (
-        <div className="absolute inset-0 z-[4] flex items-center justify-center bg-gray-50/95 pointer-events-none">
-          <div className="relative flex items-center justify-center">
-            <div className="absolute inset-0 bg-green-100 rounded-full blur-md opacity-70 animate-pulse" />
-            <ShoppingCart className="relative w-6 h-6 sm:w-7 sm:h-7 text-green-600 animate-spin" strokeWidth={1.7} />
-          </div>
+        <div className="absolute inset-0 z-[4] flex flex-col items-center justify-center p-2.5 bg-gradient-to-br from-amber-50/85 via-gray-100/75 to-emerald-50/70 backdrop-blur-md pointer-events-none">
+          <div className="w-11/12 h-3/5 rounded-lg bg-white/55 blur-[2px] animate-pulse" />
+          <div className="mt-2 w-3/4 h-2.5 rounded-full bg-white/60 blur-[1px] animate-pulse" />
         </div>
       )}
       <iframe
@@ -70,8 +67,8 @@ const HtmlAdFrame: React.FC<HtmlAdFrameProps> = ({
         scrolling="no"
         referrerPolicy="no-referrer"
         onLoad={() => setIsFrameLoading(false)}
-        className={`absolute inset-0 w-full h-full border-0 block bg-transparent transition-opacity duration-200 ${
-          isFrameLoading ? 'opacity-0' : 'opacity-100'
+        className={`absolute inset-0 w-full h-full border-0 block bg-transparent transition-[filter,opacity,transform] duration-300 ease-out ${
+          isFrameLoading ? 'opacity-45 blur-md scale-[1.03]' : 'opacity-100 blur-0 scale-100'
         } ${interactive ? 'pointer-events-auto' : 'pointer-events-none select-none'} ${className}`}
       />
     </div>

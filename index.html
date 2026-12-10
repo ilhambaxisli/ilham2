@@ -88,8 +88,16 @@
     <link rel="preconnect" href="https://cdn.tailwindcss.com" crossorigin />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <script src="https://cdn.tailwindcss.com"></script>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link
+      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
+    />
+    <noscript>
+      <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+    </noscript>
+    <script defer src="https://cdn.tailwindcss.com"></script>
     <!-- PDF.js for sequential page processing (deferred so it never blocks initial startup) -->
     <script
       defer
@@ -97,10 +105,14 @@
       onload="try{var p=window.pdfjsLib||window['pdfjs-dist/build/pdf'];if(p&&p.GlobalWorkerOptions){p.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';}}catch(e){}"
     ></script>
     <style>
+      html,
       body {
-        font-family: 'Inter', sans-serif;
-        background-color: #ffffff;
+        font-family: 'Plus Jakarta Sans', sans-serif;
+        background-color: #e2e8f0;
         overflow-x: clip;
+      }
+      .font-sans {
+        font-family: 'Plus Jakarta Sans', sans-serif !important;
       }
       
       /* Hide scrollbar for Chrome, Safari and Opera */
@@ -133,6 +145,251 @@
         to { transform: rotate(360deg); }
       }
 
+      .pre-shell {
+        min-height: 100vh;
+        background: linear-gradient(180deg, #e2e8f0 0%, #dcfce7 38%, #f1f5f9 100%);
+        padding-bottom: 8rem;
+      }
+
+      .pre-shell-header-wrap {
+        background-color: #ffffff;
+        border-bottom: 1px solid #e2e8f0;
+      }
+
+      .pre-shell-header {
+        height: 3.5rem;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 0.75rem;
+        max-width: 72rem;
+        margin: 0 auto;
+      }
+
+      .pre-shell-brand {
+        font-size: 1.125rem;
+        font-weight: 900;
+        color: #1f2937;
+        letter-spacing: -0.025em;
+      }
+
+      .pre-shell-brand span {
+        color: #16a34a;
+      }
+
+      .pre-shell-actions {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+      }
+
+      .pre-shell-pill {
+        width: 2rem;
+        height: 2rem;
+        border-radius: 0.625rem;
+        background: #e2e8f0;
+      }
+
+      .pre-shell-pill--green {
+        width: 4.5rem;
+        background: #bbf7d0;
+      }
+
+      .pre-shell-main {
+        max-width: 72rem;
+        margin: 0 auto;
+        padding: 0.75rem 0.625rem;
+      }
+
+      .pre-shell-row {
+        display: flex;
+        gap: 0.5rem;
+        overflow: hidden;
+        padding-top: 0.25rem;
+      }
+
+      .pre-shell-card {
+        position: relative;
+        flex: 0 0 calc((100% - 1rem) / 3);
+        height: 11.75rem;
+        padding-top: 1.25rem;
+      }
+
+      .pre-shell-ribbon {
+        position: absolute;
+        top: 0;
+        left: 0;
+        height: 2.5rem;
+        width: 4.75rem;
+        border-radius: 0.625rem 0.625rem 0 0;
+        background: #16a34a;
+      }
+
+      .pre-shell-ribbon--amber { background: #f59e0b; }
+      .pre-shell-ribbon--red { background: #ef4444; }
+      .pre-shell-ribbon--blue { background: #2563eb; }
+
+      .pre-shell-card-body {
+        position: relative;
+        height: 100%;
+        border-radius: 0.75rem;
+        border: 1px solid #cbd5e1;
+        background: #ffffff;
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+      }
+
+      .pre-shell-card-body--ad {
+        border-color: #fcd34d;
+        background: linear-gradient(135deg, #fde68a 0%, #fed7aa 48%, #a7f3d0 100%);
+      }
+
+      .pre-shell-card-img {
+        height: 60%;
+        background: linear-gradient(135deg, #d1fae5 0%, #bfdbfe 100%);
+      }
+
+      .pre-shell-card-img--warm {
+        background: linear-gradient(135deg, #fee2e2 0%, #fef3c7 100%);
+      }
+
+      .pre-shell-card-img--cool {
+        background: linear-gradient(135deg, #dbeafe 0%, #e0e7ff 100%);
+      }
+
+      .pre-shell-card-meta {
+        padding: 0.5rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.375rem;
+      }
+
+      .pre-shell-line {
+        height: 0.5rem;
+        border-radius: 0.25rem;
+        background: #cbd5e1;
+        width: 85%;
+      }
+
+      .pre-shell-price {
+        height: 0.875rem;
+        border-radius: 0.375rem;
+        background: #10b981;
+        width: 42%;
+      }
+
+      .pre-shell-chips {
+        display: flex;
+        gap: 0.5rem;
+        overflow: hidden;
+        margin-top: 1rem;
+      }
+
+      .pre-shell-chip {
+        height: 1.875rem;
+        width: 5.25rem;
+        border-radius: 0.5rem;
+        flex: 0 0 auto;
+        background: #d1fae5;
+      }
+
+      .pre-shell-chip--amber { background: #fef3c7; }
+      .pre-shell-chip--blue { background: #dbeafe; }
+      .pre-shell-chip--rose { background: #ffe4e6; }
+
+      .pre-shell-markets-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin: 1rem 0 0.75rem;
+      }
+
+      .pre-shell-markets-title {
+        height: 1.125rem;
+        width: 6.5rem;
+        border-radius: 0.375rem;
+        background: #94a3b8;
+      }
+
+      .pre-shell-markets-total {
+        height: 1.125rem;
+        width: 5.5rem;
+        border-radius: 0.375rem;
+        background: #6ee7b7;
+      }
+
+      .pre-shell-markets {
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: 0.75rem;
+      }
+
+      .pre-shell-market {
+        height: 6.5rem;
+        border-radius: 0.875rem;
+        border: 1px solid #cbd5e1;
+        background: #ffffff;
+        padding: 0.625rem;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+      }
+
+      .pre-shell-market-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.625rem;
+      }
+
+      .pre-shell-market-left {
+        display: flex;
+        align-items: center;
+        gap: 0.625rem;
+      }
+
+      .pre-shell-logo {
+        width: 2.5rem;
+        height: 2.5rem;
+        border-radius: 0.75rem;
+        background: #16a34a;
+      }
+
+      .pre-shell-logo--red { background: #ef4444; }
+      .pre-shell-logo--blue { background: #2563eb; }
+      .pre-shell-logo--amber { background: #f59e0b; }
+
+      .pre-shell-name {
+        height: 1rem;
+        width: 6.5rem;
+        border-radius: 0.375rem;
+        background: #94a3b8;
+      }
+
+      .pre-shell-arrow {
+        width: 1.75rem;
+        height: 1.75rem;
+        border-radius: 9999px;
+        background: #bfdbfe;
+      }
+
+      .pre-shell-thumbs {
+        display: grid;
+        grid-template-columns: repeat(6, 1fr);
+        gap: 0.25rem;
+      }
+
+      .pre-shell-thumb {
+        aspect-ratio: 1 / 1;
+        border-radius: 0.5rem;
+        background: #d1fae5;
+      }
+
+      .pre-shell-thumb:nth-child(2n) { background: #fef3c7; }
+      .pre-shell-thumb:nth-child(3n) { background: #dbeafe; }
+      .pre-shell-thumb:nth-child(5n) { background: #ffe4e6; }
+
       .pre-splash {
         position: fixed;
         inset: 0;
@@ -141,7 +398,9 @@
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        background-color: #ffffff;
+        background-color: rgba(241, 245, 249, 0.35);
+        -webkit-backdrop-filter: blur(12px);
+        backdrop-filter: blur(12px);
       }
 
       .pre-splash-icon {
@@ -155,7 +414,7 @@
         border-radius: 9999px;
         background-color: #dcfce7;
         filter: blur(20px);
-        opacity: 0.5;
+        opacity: 0.65;
       }
 
       .pre-splash-svg {
@@ -173,6 +432,7 @@
         font-weight: 900;
         color: #1f2937;
         letter-spacing: -0.025em;
+        text-shadow: 0 1px 2px rgba(255, 255, 255, 0.9);
       }
 
       .pre-splash-title span {
@@ -184,18 +444,117 @@
         font-size: 0.75rem;
         line-height: 1rem;
         font-weight: 600;
-        color: #9ca3af;
+        color: #4b5563;
       }
 
       @media (min-width: 640px) {
         .pre-splash-icon { margin-bottom: 1.5rem; }
         .pre-splash-svg { width: 4rem; height: 4rem; }
         .pre-splash-title { font-size: 1.875rem; line-height: 2.25rem; }
+        .pre-shell-card { height: 14rem; }
+      }
+
+      @media (min-width: 768px) {
+        .pre-shell-markets { grid-template-columns: repeat(2, 1fr); }
+        .pre-shell-card { flex: 0 0 calc((100% - 1.5rem) / 4); }
+      }
+
+      @media (min-width: 1024px) {
+        .pre-shell-markets { grid-template-columns: repeat(3, 1fr); }
+        .pre-shell-card { flex: 0 0 calc((100% - 2rem) / 5); }
       }
     </style>
 </head>
   <body>
     <div id="root">
+      <div class="pre-shell" aria-hidden="true">
+        <div class="pre-shell-header-wrap">
+          <div class="pre-shell-header">
+            <div class="pre-shell-brand">endirim<span>.net</span></div>
+            <div class="pre-shell-actions">
+              <div class="pre-shell-pill pre-shell-pill--green"></div>
+              <div class="pre-shell-pill"></div>
+              <div class="pre-shell-pill"></div>
+            </div>
+          </div>
+        </div>
+        <div class="pre-shell-main">
+          <div class="pre-shell-row">
+            <div class="pre-shell-card">
+              <div class="pre-shell-ribbon"></div>
+              <div class="pre-shell-card-body">
+                <div class="pre-shell-card-img"></div>
+                <div class="pre-shell-card-meta"><div class="pre-shell-line"></div><div class="pre-shell-price"></div></div>
+              </div>
+            </div>
+            <div class="pre-shell-card">
+              <div class="pre-shell-ribbon pre-shell-ribbon--amber"></div>
+              <div class="pre-shell-card-body pre-shell-card-body--ad"></div>
+            </div>
+            <div class="pre-shell-card">
+              <div class="pre-shell-ribbon pre-shell-ribbon--red"></div>
+              <div class="pre-shell-card-body">
+                <div class="pre-shell-card-img pre-shell-card-img--warm"></div>
+                <div class="pre-shell-card-meta"><div class="pre-shell-line"></div><div class="pre-shell-price"></div></div>
+              </div>
+            </div>
+            <div class="pre-shell-card">
+              <div class="pre-shell-ribbon pre-shell-ribbon--blue"></div>
+              <div class="pre-shell-card-body">
+                <div class="pre-shell-card-img pre-shell-card-img--cool"></div>
+                <div class="pre-shell-card-meta"><div class="pre-shell-line"></div><div class="pre-shell-price"></div></div>
+              </div>
+            </div>
+            <div class="pre-shell-card">
+              <div class="pre-shell-ribbon"></div>
+              <div class="pre-shell-card-body">
+                <div class="pre-shell-card-img"></div>
+                <div class="pre-shell-card-meta"><div class="pre-shell-line"></div><div class="pre-shell-price"></div></div>
+              </div>
+            </div>
+          </div>
+          <div class="pre-shell-chips">
+            <div class="pre-shell-chip"></div>
+            <div class="pre-shell-chip pre-shell-chip--amber"></div>
+            <div class="pre-shell-chip pre-shell-chip--blue"></div>
+            <div class="pre-shell-chip pre-shell-chip--rose"></div>
+          </div>
+          <div class="pre-shell-markets-head">
+            <div class="pre-shell-markets-title"></div>
+            <div class="pre-shell-markets-total"></div>
+          </div>
+          <div class="pre-shell-markets">
+            <div class="pre-shell-market">
+              <div class="pre-shell-market-top">
+                <div class="pre-shell-market-left"><div class="pre-shell-logo"></div><div class="pre-shell-name"></div></div>
+                <div class="pre-shell-arrow"></div>
+              </div>
+              <div class="pre-shell-thumbs"><div class="pre-shell-thumb"></div><div class="pre-shell-thumb"></div><div class="pre-shell-thumb"></div><div class="pre-shell-thumb"></div><div class="pre-shell-thumb"></div><div class="pre-shell-thumb"></div></div>
+            </div>
+            <div class="pre-shell-market">
+              <div class="pre-shell-market-top">
+                <div class="pre-shell-market-left"><div class="pre-shell-logo pre-shell-logo--red"></div><div class="pre-shell-name"></div></div>
+                <div class="pre-shell-arrow"></div>
+              </div>
+              <div class="pre-shell-thumbs"><div class="pre-shell-thumb"></div><div class="pre-shell-thumb"></div><div class="pre-shell-thumb"></div><div class="pre-shell-thumb"></div><div class="pre-shell-thumb"></div><div class="pre-shell-thumb"></div></div>
+            </div>
+            <div class="pre-shell-market">
+              <div class="pre-shell-market-top">
+                <div class="pre-shell-market-left"><div class="pre-shell-logo pre-shell-logo--blue"></div><div class="pre-shell-name"></div></div>
+                <div class="pre-shell-arrow"></div>
+              </div>
+              <div class="pre-shell-thumbs"><div class="pre-shell-thumb"></div><div class="pre-shell-thumb"></div><div class="pre-shell-thumb"></div><div class="pre-shell-thumb"></div><div class="pre-shell-thumb"></div><div class="pre-shell-thumb"></div></div>
+            </div>
+            <div class="pre-shell-market">
+              <div class="pre-shell-market-top">
+                <div class="pre-shell-market-left"><div class="pre-shell-logo pre-shell-logo--amber"></div><div class="pre-shell-name"></div></div>
+                <div class="pre-shell-arrow"></div>
+              </div>
+              <div class="pre-shell-thumbs"><div class="pre-shell-thumb"></div><div class="pre-shell-thumb"></div><div class="pre-shell-thumb"></div><div class="pre-shell-thumb"></div><div class="pre-shell-thumb"></div><div class="pre-shell-thumb"></div></div>
+            </div>
+          </div>
+        </div>
+      </div>
       <div class="pre-splash" aria-hidden="true">
         <div class="pre-splash-icon">
           <div class="pre-splash-glow"></div>
@@ -211,7 +570,7 @@
     </div>
     <div
       aria-hidden="true"
-      class="hidden grid grid-cols-2 grid-cols-3 sm:grid-cols-2 sm:grid-cols-3 md:grid-cols-3 md:grid-cols-4 lg:grid-cols-4 lg:grid-cols-5 gap-1.5 gap-2 sm:gap-3.5 md:gap-4 gap-x-1 sm:gap-x-1.5 gap-x-1.5 flex-col flex-row items-start flex-wrap sm:flex-nowrap top-1 right-1 sm:top-1.5 sm:right-1.5 top-1.5 right-1.5 p-1 p-1.5 p-2 sm:p-1.5 sm:p-2.5 mt-1.5 sm:mt-2 mt-2 pt-1.5 py-0.5 sm:py-1 py-1 sm:py-1.5 px-1.5 px-2 px-3.5 pl-1.5 pr-2 sm:px-2 sm:px-2.5 sm:px-3 sm:pl-2 sm:pr-2.5 w-2.5 h-2.5 w-3.5 h-3.5 w-4 h-4 w-5 h-5 w-6 h-6 w-8 h-8 sm:w-3.5 sm:h-3.5 sm:w-5 sm:h-5 sm:w-7 sm:h-7 sm:w-9 sm:h-9 min-h-[2.25rem] sm:min-h-[2.65rem] min-h-[3.2rem] sm:min-h-[3.6rem] leading-[1.22] leading-[1.18] text-[9px] text-[9.5px] text-[10px] text-[10.5px] text-[12.5px] text-[15px] text-[17px] text-xs text-base text-lg min-[380px]:text-[10.5px] min-[380px]:text-[12.5px] min-[380px]:text-[13px] min-[380px]:text-[18.5px] min-[400px]:text-[11.5px] min-[400px]:text-[16.5px] sm:text-[11px] sm:text-[13px] sm:text-xs sm:text-sm sm:text-base sm:text-xl md:text-[13px] md:text-[15px] md:text-[22px] md:text-xs md:text-lg whitespace-nowrap bg-yellow-500/80 border-yellow-400/60"
+      class="hidden grid grid-cols-1 grid-cols-2 grid-cols-3 grid-cols-4 grid-cols-5 sm:grid-cols-2 sm:grid-cols-3 md:grid-cols-3 md:grid-cols-4 lg:grid-cols-4 lg:grid-cols-5 lg:grid-cols-12 lg:col-span-5 lg:col-span-7 gap-1.5 gap-2 sm:gap-3.5 md:gap-4 gap-x-1 sm:gap-x-1.5 gap-x-1.5 flex-col flex-row items-start flex-wrap sm:flex-nowrap top-1 right-1 sm:top-1.5 sm:right-1.5 top-1.5 right-1.5 -top-1.5 -right-1 p-1 p-1.5 p-2 sm:p-1.5 sm:p-2.5 mt-1.5 sm:mt-2 mt-2 pt-1.5 py-0.5 sm:py-1 py-1 sm:py-1.5 px-1.5 px-2 px-3.5 pl-1.5 pr-2 sm:px-2 sm:px-2.5 sm:px-3 sm:pl-2 sm:pr-2.5 w-2.5 h-2.5 w-3.5 h-3.5 w-4 h-4 w-5 h-5 w-6 h-6 w-7 h-7 w-8 h-8 w-10 h-10 w-11 h-11 sm:w-3.5 sm:h-3.5 sm:w-5 sm:h-5 sm:w-7 sm:h-7 sm:w-9 sm:h-9 sm:w-12 sm:h-12 min-h-[2.25rem] sm:min-h-[2.65rem] min-h-[3.2rem] sm:min-h-[3.6rem] leading-[1.22] leading-[1.18] text-[9px] text-[9.5px] text-[10px] text-[10.5px] text-[12.5px] text-[15px] text-[17px] text-xs text-base text-lg min-[380px]:text-[10.5px] min-[380px]:text-[12.5px] min-[380px]:text-[13px] min-[380px]:text-[18.5px] min-[400px]:text-[11.5px] min-[400px]:text-[16.5px] sm:text-[11px] sm:text-[13px] sm:text-xs sm:text-sm sm:text-base sm:text-xl md:text-[13px] md:text-[15px] md:text-[22px] md:text-xs md:text-lg whitespace-nowrap bg-yellow-500/80 border-yellow-400/60 bg-slate-100/35 bg-slate-100/0 backdrop-blur-md backdrop-blur-sm backdrop-blur-none scale-[1.015] scale-110 blur-sm blur-md blur-none bg-sky-100/80 bg-sky-200/80 bg-blue-200/85 from-sky-200/85 via-blue-100/75 to-indigo-100/70 line-clamp-2 line-clamp-3 bg-[#141715] bg-[#161917] bg-[#161917]/95 bg-[#252926] bg-[#c8f135] text-[#c8f135] text-[#141715] bg-[#f6f8f7] bg-[#f6f8f7]/95 bg-[#f4f6f5] border-[#f6f8f7] from-[#ff5e3a] to-[#e6331a] bg-[#d9f7e6] bg-[#dcfce7] text-[#15803d] border-[#b9edd0] rounded-[18px] rounded-[22px] rounded-[24px] rounded-[28px]"
     ></div>
   <script type="module" src="/index.tsx"></script>
 </body>
