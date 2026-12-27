@@ -1,0 +1,107 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body {
+    font-family: 'Plus Jakarta Sans', sans-serif;
+    background-color: #e2e8f0;
+    overflow-x: clip;
+  }
+}
+
+.font-sans {
+  font-family: 'Plus Jakarta Sans', sans-serif !important;
+}
+
+/* Hide scrollbar for Chrome, Safari and Opera */
+.scrollbar-hide::-webkit-scrollbar {
+  display: none;
+}
+
+/* Hide scrollbar for IE, Edge and Firefox */
+.scrollbar-hide {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes dealShimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(200%);
+  }
+}
+
+@keyframes floatSlow {
+  0%,
+  100% {
+    transform: translateY(0px) scale(1);
+  }
+  50% {
+    transform: translateY(-3px) scale(1.05);
+  }
+}
+
+@keyframes topLoadSlide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+@keyframes revealDown {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes snowFall {
+  0% {
+    transform: translate3d(0, -24px, 0);
+  }
+  100% {
+    transform: translate3d(0, calc(100vh + 32px), 0);
+  }
+}
+
+@keyframes snowSway {
+  0%,
+  100% {
+    transform: translate3d(-10px, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(16px, 0, 0) rotate(18deg);
+  }
+}
+
+.snowfall-layer {
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .snowfall-layer {
+    animation-duration: 36s !important;
+  }
+}
+

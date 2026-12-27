@@ -1,5 +1,5 @@
 import React, { useRef, useEffect, useState } from 'react';
-import { Search, ShoppingBasket, X } from 'lucide-react';
+import { Clock, Search, ShoppingBasket, X } from 'lucide-react';
 
 interface BottomSearchDockProps {
   searchQuery: string;
@@ -10,6 +10,11 @@ interface BottomSearchDockProps {
   favoritesCount: number;
   openSearchTrigger?: number;
   blurOnClear?: boolean;
+  recentSearches?: string[];
+  onQuickSearch?: (term: string) => void;
+  onRemoveRecentSearch?: (term: string) => void;
+  formatSearchChipLabel?: (term: string) => string;
+  showHistoryStrip?: boolean;
 }
 
 const BottomSearchDock: React.FC<BottomSearchDockProps> = ({
@@ -20,19 +25,73 @@ const BottomSearchDock: React.FC<BottomSearchDockProps> = ({
   onShowFavoritesChange,
   favoritesCount,
   openSearchTrigger = 0,
-  blurOnClear = false
+  blurOnClear = false,
+  recentSearches = [],
+  onQuickSearch,
+  onRemoveRecentSearch,
+  formatSearchChipLabel,
+  showHistoryStrip = false,
 }) => {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [keyboardBottomOffset, setKeyboardBottomOffset] = useState(0);
+  const [isHiddenByScroll, setIsHiddenByScroll] = useState(false);
+  const [isInputFocused, setIsInputFocused] = useState(false);
+  const lastScrollYRef = useRef(0);
 
   // Focus center search bar when triggered externally (e.g. quick-search icon on Home)
   useEffect(() => {
     if (openSearchTrigger > 0) {
+      setIsHiddenByScroll(false);
       setTimeout(() => {
         inputRef.current?.focus();
       }, 30);
     }
   }, [openSearchTrigger]);
+
+  // Hide dock smoothly on scroll down, reveal on scroll up (or near top)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    lastScrollYRef.current = Math.max(0, window.scrollY || 0);
+    let rafId: number | null = null;
+
+    const handleScroll = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        const currentY = Math.max(0, window.scrollY || 0);
+        const lastY = lastScrollYRef.current;
+        const delta = currentY - lastY;
+
+        // Always show near the top of the page
+        if (currentY <= 48) {
+          setIsHiddenByScroll(false);
+          lastScrollYRef.current = currentY;
+          return;
+        }
+
+        // Ignore elastic bottom bounce so dock doesn't flicker at page end
+        const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+        if (maxScroll > 0 && currentY >= maxScroll - 8 && delta < 0) {
+          lastScrollYRef.current = currentY;
+          return;
+        }
+
+        if (delta > 8 && currentY > 72) {
+          setIsHiddenByScroll(true);
+          lastScrollYRef.current = currentY;
+        } else if (delta < -6) {
+          setIsHiddenByScroll(false);
+          lastScrollYRef.current = currentY;
+        }
+      });
+    };
+
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      window.removeEventListener('scroll', handleScroll);
+    };
+  }, []);
 
   // Keep fixed dock pinned flush above the mobile virtual keyboard even when scrolling down & back up
   useEffect(() => {
@@ -92,14 +151,64 @@ const BottomSearchDock: React.FC<BottomSearchDockProps> = ({
 
   const hasActiveSearch = searchQuery.trim().length > 0;
 
+  const shouldRenderHistory = showHistoryStrip && recentSearches.length > 0;
+  const shouldHideDock = isHiddenByScroll && !isInputFocused && keyboardBottomOffset === 0;
+
   return (
     <div
       style={{ bottom: `${keyboardBottomOffset}px` }}
-      className="fixed left-0 right-0 z-40 pointer-events-none"
+      aria-hidden={shouldHideDock || undefined}
+      className={`fixed left-0 right-0 z-40 pointer-events-none transition-[transform,opacity] duration-300 ease-out will-change-transform ${
+        shouldHideDock ? 'translate-y-[calc(100%+20px)] opacity-0' : 'translate-y-0 opacity-100'
+      }`}
     >
-      <div className="max-w-3xl md:max-w-4xl mx-auto px-2.5 sm:px-6 pb-2.5 sm:pb-3.5 pt-1">
+      {/* Frosted blur backdrop behind search history strip and search bar */}
+      <div
+        aria-hidden="true"
+        style={{
+          WebkitMaskImage: 'linear-gradient(to bottom, transparent 0%, rgba(0,0,0,0.85) 26%, #000000 44%, #000000 100%)',
+          maskImage: 'linear-gradient(to bottom, transparent 0%, rgba(0,0,0,0.85) 26%, #000000 44%, #000000 100%)',
+        }}
+        className="absolute inset-x-0 bottom-0 -top-4 bg-[#f6f8f7]/65 backdrop-blur-md pointer-events-none"
+      />
+      <div className="relative z-10 max-w-3xl md:max-w-4xl mx-auto px-2.5 sm:px-6 pb-2.5 sm:pb-3.5 pt-2 flex flex-col gap-1.5">
+        {shouldRenderHistory && (
+          <div className={`${shouldHideDock ? 'pointer-events-none' : 'pointer-events-auto'} flex items-center gap-1.5 sm:gap-2 overflow-x-auto scrollbar-hide touch-pan-x px-0.5 py-0.5`}>
+            {recentSearches.map((term, idx) => {
+              const displayLabel = formatSearchChipLabel ? formatSearchChipLabel(term) : term;
+              return (
+                <div
+                  key={`dock-hist-${term}-${idx}`}
+                  className="inline-flex items-center rounded-full bg-white text-[#172e63] border border-gray-200/85 hover:border-gray-300 text-xs sm:text-[13px] font-bold transition-all select-none shadow-[0_1px_3px_rgba(0,0,0,0.06)] shrink-0"
+                >
+                  <button
+                    type="button"
+                    onClick={() => onQuickSearch?.(term)}
+                    title={term}
+                    className="inline-flex items-center gap-1.5 pl-3 pr-1 py-1.5 cursor-pointer active:scale-95"
+                  >
+                    <Clock className="w-3.5 h-3.5 shrink-0 text-gray-400" />
+                    <span className="leading-snug whitespace-nowrap">{displayLabel}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onRemoveRecentSearch?.(term);
+                    }}
+                    title={`"${term}" axtarışını sil`}
+                    aria-label={`"${term}" axtarışını sil`}
+                    className="inline-flex items-center justify-center w-5 h-5 mr-1.5 rounded-full text-gray-400 hover:text-[#172e63] hover:bg-gray-100 active:scale-90 transition-all cursor-pointer shrink-0"
+                  >
+                    <X className="w-3 h-3 stroke-[2.5]" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
         <div
-          className="pointer-events-auto flex items-center gap-2 w-full rounded-[24px] p-1.5 sm:p-2 bg-[#161917]/95 backdrop-blur-md border border-white/10 shadow-[0_12px_32px_rgba(15,23,18,0.34)]"
+          className={`${shouldHideDock ? 'pointer-events-none' : 'pointer-events-auto'} flex items-center gap-2 w-full rounded-[24px] p-1.5 sm:p-2 bg-[#1e3a8a]/95 backdrop-blur-md border border-white/10 shadow-[0_12px_32px_rgba(29,78,216,0.34)]`}
         >
           {/* Sol: Səbət ikonu (Seçilənlər) */}
           <button
@@ -108,25 +217,23 @@ const BottomSearchDock: React.FC<BottomSearchDockProps> = ({
             className={`
               relative flex items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-[18px] transition-all shrink-0 cursor-pointer select-none active:scale-95
               ${showFavorites
-                ? 'bg-[#c8f135] text-[#141715] shadow-md shadow-[#c8f135]/20'
-                : 'bg-[#252926] hover:bg-[#2f3430] text-white/90 border border-white/5'
+                ? 'bg-[#ef4444] text-white shadow-md shadow-red-500/25'
+                : 'bg-[#1d4ed8]/85 hover:bg-[#2563eb] text-white/90 border border-white/5'
               }
             `}
             title="Seçilənlər"
             aria-label="Seçilənlər"
           >
             <ShoppingBasket
-              className={`w-5 h-5 sm:w-[22px] sm:h-[22px] shrink-0 ${
-                showFavorites ? 'text-[#141715]' : 'text-white'
-              }`}
+              className={`w-5 h-5 sm:w-[22px] sm:h-[22px] shrink-0 text-white`}
               strokeWidth={2.2}
             />
             {favoritesCount > 0 && (
               <span
-                className={`absolute -top-1 -right-1 min-w-[19px] h-[19px] px-1 flex items-center justify-center text-[10px] font-black rounded-full border-2 border-[#161917] leading-none tabular-nums shadow-xs ${
+                className={`absolute -top-1 -right-1 min-w-[19px] h-[19px] px-1 flex items-center justify-center text-[10px] font-black rounded-full border-2 border-[#1e3a8a] leading-none tabular-nums shadow-xs ${
                   showFavorites
-                    ? 'bg-[#141715] text-[#c8f135]'
-                    : 'bg-[#c8f135] text-[#141715]'
+                    ? 'bg-white text-[#dc2626]'
+                    : 'bg-[#ef4444] text-white'
                 }`}
               >
                 {favoritesCount}
@@ -140,8 +247,8 @@ const BottomSearchDock: React.FC<BottomSearchDockProps> = ({
             className={`
               relative flex-1 min-w-0 h-11 sm:h-12 rounded-[18px] transition-all border
               ${hasActiveSearch
-                ? 'border-[#c8f135]/70 bg-[#252926] ring-2 ring-[#c8f135]/20'
-                : 'border-white/5 bg-[#252926] focus-within:bg-[#2a2f2b] focus-within:border-[#c8f135]/70 focus-within:ring-2 focus-within:ring-[#c8f135]/20'
+                ? 'border-[#f87171]/80 bg-[#1d4ed8]/75 ring-2 ring-red-400/25'
+                : 'border-white/5 bg-[#1d4ed8]/75 focus-within:bg-[#2563eb]/85 focus-within:border-[#f87171]/80 focus-within:ring-2 focus-within:ring-red-400/25'
               }
             `}
           >
@@ -151,12 +258,17 @@ const BottomSearchDock: React.FC<BottomSearchDockProps> = ({
               enterKeyHint="search"
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
+              onFocus={() => {
+                setIsInputFocused(true);
+                setIsHiddenByScroll(false);
+              }}
+              onBlur={() => setIsInputFocused(false)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === 'Escape') {
                   e.currentTarget.blur();
                 }
               }}
-              className={`block w-full h-full pl-3.5 sm:pl-4 ${searchQuery ? 'pr-10' : 'pr-3.5 sm:pr-4'} bg-transparent border-none focus:outline-hidden text-white placeholder-gray-400 text-sm sm:text-[15px] rounded-[18px] font-medium appearance-none [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden`}
+              className={`block w-full h-full pl-3.5 sm:pl-4 ${searchQuery ? 'pr-10' : 'pr-3.5 sm:pr-4'} bg-transparent border-none focus:outline-hidden text-white placeholder-blue-200/65 text-sm sm:text-[15px] rounded-[18px] font-medium appearance-none [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden`}
               placeholder="Məhsul axtar..."
             />
             {searchQuery && (
@@ -170,7 +282,7 @@ const BottomSearchDock: React.FC<BottomSearchDockProps> = ({
                     inputRef.current?.focus();
                   }
                 }}
-                className="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-400 hover:text-white transition-colors cursor-pointer"
+                className="absolute inset-y-0 right-0 pr-3 flex items-center text-blue-200/75 hover:text-white transition-colors cursor-pointer"
                 title="Axtarışı təmizlə"
                 aria-label="Axtarışı təmizlə"
               >
@@ -183,7 +295,7 @@ const BottomSearchDock: React.FC<BottomSearchDockProps> = ({
           <button
             type="button"
             onClick={handleRightSearchButtonClick}
-            className="relative flex items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-[#c8f135] hover:bg-[#d3f752] text-[#141715] transition-all shrink-0 cursor-pointer select-none active:scale-95 shadow-md shadow-[#c8f135]/15"
+            className="relative flex items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-[#ef4444] hover:bg-[#f87171] text-white transition-all shrink-0 cursor-pointer select-none active:scale-95 shadow-md shadow-red-500/25"
             title="Məhsul axtar"
             aria-label="Məhsul axtar"
           >

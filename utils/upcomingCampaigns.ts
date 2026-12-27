@@ -201,11 +201,53 @@ export const isUpcomingCampaignBannerActive = (
   );
 };
 
+const parseDateToIso = (raw?: string): string | null => {
+  const clean = (raw || '').trim();
+  if (!clean) return null;
+  const ymd = clean.match(/^(\d{4})[./-](\d{1,2})[./-](\d{1,2})/);
+  if (ymd) {
+    return `${ymd[1]}-${ymd[2].padStart(2, '0')}-${ymd[3].padStart(2, '0')}`;
+  }
+  const dmy = clean.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})/);
+  if (dmy) {
+    return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+  }
+  return null;
+};
+
+export const isUpcomingCampaignExpired = (
+  campaign: UpcomingCampaign,
+  todayStr = getLocalDateStr(0)
+): boolean => {
+  if (campaign.promotedAt && !isUpcomingCampaignBannerActive(campaign, todayStr)) {
+    return true;
+  }
+
+  const endIso = parseDateToIso(campaign.endDate);
+  if (endIso) {
+    return todayStr > endIso;
+  }
+
+  if (campaign.products && campaign.products.length > 0) {
+    const productEndDates = campaign.products
+      .map((p) => parseDateToIso(p.expiryDate || (p as any).bitis || (p as any).endDate))
+      .filter((d): d is string => Boolean(d));
+    if (productEndDates.length > 0 && productEndDates.every((d) => todayStr > d)) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
 export const shouldAutoPromoteCampaign = (
   campaign: UpcomingCampaign,
   todayStr = getLocalDateStr(0)
 ): boolean => {
   if (campaign.promotedAt) return false;
   if (!campaign.activateAt || todayStr < campaign.activateAt) return false;
-  return Boolean(campaign.products && campaign.products.length > 0);
+  if (!campaign.products || campaign.products.length === 0) return false;
+  if (isUpcomingCampaignExpired(campaign, todayStr)) return false;
+
+  return true;
 };

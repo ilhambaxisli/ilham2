@@ -1,26 +1,29 @@
 
-import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, lazy, Suspense } from 'react';
 import Header from './components/Header';
 import BottomSearchDock from './components/BottomSearchDock';
-import ProductCard, { extractProductEndDate, calculateDaysLeft, getExplicitProductImageUrl, extractQuantityAndCleanName } from './components/ProductCard';
+import ProductCard, { extractProductEndDate, calculateDaysLeft, getExplicitProductImageUrl, extractQuantityAndCleanName, formatDiscountBadge } from './components/ProductCard';
 import GroupedProductCard from './components/GroupedProductCard';
 import SearchMarketResultCard from './components/SearchMarketResultCard';
-import ScannerModal from './components/ScannerModal';
-import AdminLoginModal from './components/AdminLoginModal';
-import AddMarketModal from './components/AddMarketModal';
-import EditMarketModal from './components/EditMarketModal';
-import EditProductModal from './components/EditProductModal';
-import DatabaseModal from './components/DatabaseModal';
-import ProductDetailModal from './components/ProductDetailModal';
-import OpportunityDetailModal from './components/OpportunityDetailModal';
-import OpportunityInstagramModal, { exportOpportunityPosterPng, exportGeneralProductPosterPng } from './components/OpportunityInstagramModal';
-import BannerEditorModal, { normalizeAdLinkUrl, AdManagerTab } from './components/BannerEditorModal';
-import MarketOrderModal from './components/MarketOrderModal';
-import PriceGuessGameModal from './components/PriceGuessGameModal';
-import NotificationPermissionModal from './components/NotificationPermissionModal';
-import AdminPushModal from './components/AdminPushModal';
-import PwaInstallModal from './components/PwaInstallModal';
 import HtmlAdFrame from './components/HtmlAdFrame';
+import SnowfallOverlay from './components/SnowfallOverlay';
+import { AdManagerTab, normalizeAdLinkUrl } from './utils/adHelpers';
+
+const ScannerModal = lazy(() => import('./components/ScannerModal'));
+const AdminLoginModal = lazy(() => import('./components/AdminLoginModal'));
+const AddMarketModal = lazy(() => import('./components/AddMarketModal'));
+const EditMarketModal = lazy(() => import('./components/EditMarketModal'));
+const EditProductModal = lazy(() => import('./components/EditProductModal'));
+const DatabaseModal = lazy(() => import('./components/DatabaseModal'));
+const ProductDetailModal = lazy(() => import('./components/ProductDetailModal'));
+const OpportunityDetailModal = lazy(() => import('./components/OpportunityDetailModal'));
+const OpportunityInstagramModal = lazy(() => import('./components/OpportunityInstagramModal'));
+const BannerEditorModal = lazy(() => import('./components/BannerEditorModal'));
+const MarketOrderModal = lazy(() => import('./components/MarketOrderModal'));
+const PriceGuessGameModal = lazy(() => import('./components/PriceGuessGameModal'));
+const NotificationPermissionModal = lazy(() => import('./components/NotificationPermissionModal'));
+const AdminPushModal = lazy(() => import('./components/AdminPushModal'));
+const PwaInstallModal = lazy(() => import('./components/PwaInstallModal'));
 import { MarketData, DiscountProduct, SupabaseConfig, Catalog, FavoriteItem, BannerData, UpcomingCampaign } from './types';
 import {
   normalizeTextForSearch,
@@ -40,6 +43,7 @@ import {
   getLocalDateStr,
   getShortMarketLabel,
   isUpcomingCampaignBannerActive,
+  isUpcomingCampaignExpired,
   normalizeUpcomingCampaignList,
   resolveMarketForCampaign,
   shouldAutoPromoteCampaign,
@@ -1837,6 +1841,7 @@ const App: React.FC = () => {
   const skipSearchResetRef = useRef<boolean>(false);
   const skipSearchScrollResetRef = useRef<boolean>(false);
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<string | null>(null);
+  const [pinnedCategoryByMarket, setPinnedCategoryByMarket] = useState<Record<string, string>>({});
   const [activeCategoryDropdown, setActiveCategoryDropdown] = useState<string | null>(null);
   const [isMarketSwitcherOpen, setIsMarketSwitcherOpen] = useState(false);
   const pendingCategoryScrollRef = useRef<{ marketId: string; category: string } | null>(null);
@@ -1947,7 +1952,7 @@ const App: React.FC = () => {
       setIsMarketSwitcherOpen(false);
       if (showFavorites) setShowFavorites(false);
       setIsSearching(true);
-      if (!wasSearchable && !originMarketId) {
+      if (!wasSearchable) {
         programmaticSearchScrollUntilRef.current = Date.now() + 380;
         lastSearchScrollSampleRef.current = { y: 0, t: performance.now() };
         window.scrollTo({ top: 0, behavior: 'auto' });
@@ -2007,7 +2012,7 @@ const App: React.FC = () => {
       setActiveCategoryDropdown(null);
       setIsMarketSwitcherOpen(false);
       if (showFavorites) setShowFavorites(false);
-      if (!wasSearchable && !originMarketId) {
+      if (!wasSearchable) {
         programmaticSearchScrollUntilRef.current = Date.now() + 380;
         lastSearchScrollSampleRef.current = { y: 0, t: performance.now() };
         window.scrollTo({ top: 0, behavior: 'auto' });
@@ -2841,6 +2846,137 @@ const App: React.FC = () => {
     });
   }, [markets, upcomingCampaigns, todayDateStr]);
 
+  // Admin-only: permanently promote due upcoming campaigns into markets and delete promoted/expired entries from upcomingCampaigns
+  const upcomingAutoSyncInFlightRef = useRef(false);
+  const upcomingAutoSyncAttemptedRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!isAdmin || !isCloudConnected || !hasCloudMarketsArrived || !hasCloudBannersArrived) {
+      return;
+    }
+    if (upcomingAutoSyncInFlightRef.current) return;
+
+    const currentUpcoming = upcomingCampaignsRef.current;
+    if (!Array.isArray(currentUpcoming) || currentUpcoming.length === 0) return;
+
+    const expiredToDelete = currentUpcoming.filter(
+      (c) =>
+        isUpcomingCampaignExpired(c, todayDateStr) &&
+        !upcomingAutoSyncAttemptedRef.current.has(`exp:${c.id}:${todayDateStr}`)
+    );
+    const dueToPromote = currentUpcoming.filter(
+      (c) =>
+        shouldAutoPromoteCampaign(c, todayDateStr) &&
+        !upcomingAutoSyncAttemptedRef.current.has(`due:${c.id}:${todayDateStr}`)
+    );
+
+    if (expiredToDelete.length === 0 && dueToPromote.length === 0) return;
+
+    upcomingAutoSyncInFlightRef.current = true;
+    expiredToDelete.forEach((c) => upcomingAutoSyncAttemptedRef.current.add(`exp:${c.id}:${todayDateStr}`));
+    dueToPromote.forEach((c) => upcomingAutoSyncAttemptedRef.current.add(`due:${c.id}:${todayDateStr}`));
+
+    void (async () => {
+      try {
+        const idsToRemove = new Set<string>(expiredToDelete.map((c) => c.id));
+
+        if (dueToPromote.length > 0) {
+          const latestCloudMarkets = await supabaseService.fetchLatestMarkets();
+          if (latestCloudMarkets && isAdminRef.current) {
+            const baseMarkets = migrateMarketData(latestCloudMarkets);
+            let marketsChanged = false;
+
+            const updatedMarkets = baseMarkets.map((market) => {
+              const matchingCampaigns = dueToPromote.filter((c) => {
+                const resolved = resolveMarketForCampaign(c.marketId, baseMarkets);
+                return resolved
+                  ? resolved.id === market.id
+                  : c.marketId.trim().toLowerCase() === market.id.trim().toLowerCase();
+              });
+              if (matchingCampaigns.length === 0) return market;
+
+              const incomingProducts: DiscountProduct[] = [];
+              matchingCampaigns.forEach((camp) => {
+                (camp.products || []).forEach((prod) => {
+                  const resolvedExp = prod.expiryDate || (prod as any).bitis || camp.endDate;
+                  incomingProducts.push({
+                    ...prod,
+                    expiryDate: resolvedExp || undefined,
+                    bitis: resolvedExp || undefined,
+                  });
+                });
+              });
+              if (incomingProducts.length === 0) return market;
+
+              const existingKeys = new Set<string>();
+              const registerKey = (p: DiscountProduct) => {
+                existingKeys.add(
+                  `${normalizeTextForSearch(p.productName || '')}::${String(p.newPrice || '').trim()}`
+                );
+              };
+              (market.catalogs || []).forEach((cat) => (cat.products || []).forEach(registerKey));
+              (market.products || []).forEach(registerKey);
+
+              const freshProducts = incomingProducts.filter((p) => {
+                const key = `${normalizeTextForSearch(p.productName || '')}::${String(p.newPrice || '').trim()}`;
+                if (existingKeys.has(key)) return false;
+                existingKeys.add(key);
+                return true;
+              });
+              if (freshProducts.length === 0) return market;
+
+              marketsChanged = true;
+              const nextCatalogs = market.catalogs ? [...market.catalogs] : [];
+              if (nextCatalogs.length > 0) {
+                const mergedFirst = [...freshProducts, ...(nextCatalogs[0].products || [])];
+                nextCatalogs[0] = { ...nextCatalogs[0], products: mergedFirst };
+                return { ...market, catalogs: nextCatalogs, products: mergedFirst };
+              }
+              return { ...market, products: [...freshProducts, ...(market.products || [])] };
+            });
+
+            if (marketsChanged) {
+              const normalizedNext = migrateMarketData(updatedMarkets);
+              const savedMarketsOk = await supabaseService.saveMarkets(normalizedNext);
+              if (savedMarketsOk) {
+                marketsRef.current = normalizedNext;
+                setMarkets(normalizedNext);
+                try {
+                  localStorage.setItem('marketData_v2', JSON.stringify(normalizedNext));
+                } catch (e) {}
+                dueToPromote.forEach((c) => idsToRemove.add(c.id));
+              }
+            } else {
+              // All products from due campaigns were already present in markets
+              dueToPromote.forEach((c) => idsToRemove.add(c.id));
+            }
+          }
+        }
+
+        if (idsToRemove.size > 0 && isAdminRef.current) {
+          const nextUpcoming = upcomingCampaignsRef.current.filter((c) => !idsToRemove.has(c.id));
+          if (nextUpcoming.length !== upcomingCampaignsRef.current.length) {
+            const adsSaved = await supabaseService.saveAllAds(
+              featuredAdsRef.current,
+              swipeAdsRef.current,
+              nextUpcoming
+            );
+            if (adsSaved) {
+              upcomingCampaignsRef.current = nextUpcoming;
+              setUpcomingCampaigns(nextUpcoming);
+              try {
+                localStorage.setItem(UPCOMING_CAMPAIGNS_STORAGE_KEY, JSON.stringify(nextUpcoming));
+              } catch (e) {}
+            }
+          }
+        }
+      } catch (err) {
+        console.warn('Upcoming campaign auto-sync skipped:', err);
+      } finally {
+        upcomingAutoSyncInFlightRef.current = false;
+      }
+    })();
+  }, [isAdmin, isCloudConnected, hasCloudMarketsArrived, hasCloudBannersArrived, upcomingCampaigns, todayDateStr]);
+
   const upcomingProductsByMarketMap = useMemo(() => {
     const map = new Map<string, DiscountProduct[]>();
     const activeKeysByMarketId = new Map<string, Set<string>>();
@@ -3093,16 +3229,20 @@ const App: React.FC = () => {
     return list;
   }, [sortedMarkets, isCloudConnected, hasCloudMarketsArrived]);
 
-  // Top active discount deals for Home left dark Bento card ("GÜNÜN ŞOK ENDİRİMİ")
+  // Top active discount deals for Home left dark Bento card ("ŞOK ENDİRİM")
+  // Deduplicates by product name and interleaves top discounts across all markets for rich variety on each refresh.
   const dailyShockDeals = useMemo(() => {
-    const collected: Array<{
+    type ShockEntry = {
       product: DiscountProduct;
       market: MarketData;
       catalogEndDate?: string;
       pct: number;
       diff: number;
       hasExplicitImg: boolean;
-    }> = [];
+    };
+
+    const byMarket = new Map<string, ShockEntry[]>();
+    const bestByProductName = new Map<string, ShockEntry>();
 
     for (const m of sortedMarkets) {
       if (isMarketFullyExpired(m)) continue;
@@ -3117,27 +3257,74 @@ const App: React.FC = () => {
           const cd = calculateDaysLeft(resolvedEnd);
           if (cd && cd.daysLeft < 0) continue;
           const score = getProductDiscountSortScore(p);
-          const hasExplicitImg = Boolean(getExplicitProductImageUrl(p));
-          collected.push({
+          const entry: ShockEntry = {
             product: p,
             market: m,
             catalogEndDate: cat.endDate,
             pct: Math.round(score.pct),
             diff: score.diff,
-            hasExplicitImg,
-          });
+            hasExplicitImg: Boolean(getExplicitProductImageUrl(p)),
+          };
+
+          const normName = (p.productName || '').trim().toLowerCase().replace(/\s+/g, ' ');
+          const prev = bestByProductName.get(normName);
+          if (!prev) {
+            bestByProductName.set(normName, entry);
+          } else {
+            const isBetter =
+              (entry.hasExplicitImg && !prev.hasExplicitImg) ||
+              (entry.hasExplicitImg === prev.hasExplicitImg &&
+                (entry.pct > prev.pct || (entry.pct === prev.pct && entry.diff > prev.diff)));
+            if (isBetter) {
+              bestByProductName.set(normName, entry);
+            }
+          }
         }
       }
     }
 
-    collected.sort((a, b) => {
-      if (a.hasExplicitImg !== b.hasExplicitImg) return a.hasExplicitImg ? -1 : 1;
-      if (Math.abs(b.pct - a.pct) >= 1) return b.pct - a.pct;
-      if (Math.abs(b.diff - a.diff) > 0.05) return b.diff - a.diff;
-      return 0;
-    });
+    for (const entry of bestByProductName.values()) {
+      const list = byMarket.get(entry.market.id) || [];
+      list.push(entry);
+      byMarket.set(entry.market.id, list);
+    }
 
-    if (collected.length === 0 && sampleFeaturedProducts.length > 0) {
+    const sortShock = (list: ShockEntry[]) =>
+      list.sort((a, b) => {
+        if (a.hasExplicitImg !== b.hasExplicitImg) return a.hasExplicitImg ? -1 : 1;
+        if (Math.abs(b.pct - a.pct) >= 1) return b.pct - a.pct;
+        if (Math.abs(b.diff - a.diff) > 0.05) return b.diff - a.diff;
+        return 0;
+      });
+
+    const marketBuckets: ShockEntry[][] = [];
+    for (const list of byMarket.values()) {
+      sortShock(list);
+      const strong = list.filter((item) => item.pct >= 15);
+      const picked = strong.length >= 4 ? strong : list;
+      marketBuckets.push(picked.slice(0, 12));
+    }
+
+    // Order buckets by their strongest deal first so the very top offers lead
+    marketBuckets.sort((a, b) => (b[0]?.pct || 0) - (a[0]?.pct || 0));
+
+    // Round-robin interleave across markets so every reload rotates across both different products and different markets
+    const interleaved: ShockEntry[] = [];
+    let round = 0;
+    while (interleaved.length < 40) {
+      let addedAny = false;
+      for (const bucket of marketBuckets) {
+        if (round < bucket.length) {
+          interleaved.push(bucket[round]);
+          addedAny = true;
+          if (interleaved.length >= 40) break;
+        }
+      }
+      if (!addedAny) break;
+      round += 1;
+    }
+
+    if (interleaved.length === 0 && sampleFeaturedProducts.length > 0) {
       return sampleFeaturedProducts.map(({ product, market }) => ({
         product,
         market,
@@ -3148,7 +3335,7 @@ const App: React.FC = () => {
       }));
     }
 
-    return collected.slice(0, 24);
+    return interleaved;
   }, [sortedMarkets, sampleFeaturedProducts]);
 
   // Active products ending soonest for Home top-right coral card ("Bitməsinə az qalıb")
@@ -3711,7 +3898,7 @@ const App: React.FC = () => {
     const maxPriceLimit = hasPriceFilter ? parsePriceNumber(debouncedMaxPrice) : NaN;
     const checkPriceLimit = hasPriceFilter && !isNaN(maxPriceLimit);
 
-    return indexedMarketProducts
+    const matchedMarkets = indexedMarketProducts
       .map(({ market, indexed }) => {
         const rawMatches = indexed.filter(item => {
           if (qNorm && !matchesNormalizedProductSearch(item.normName, item.canonName, qNorm, qCanon, qTokens)) return false;
@@ -3743,7 +3930,19 @@ const App: React.FC = () => {
         return { ...market, filteredProducts: cappedItems.map(item => item.productWithMeta) };
       })
       .filter(m => m.filteredProducts.length > 0);
-  }, [indexedMarketProducts, debouncedSearchQuery, debouncedMaxPrice, showFavorites]);
+
+    // When searching from inside a specific market, always place that market first
+    const originId = preSearchMarketOrigin?.marketId;
+    if (originId) {
+      const originIdx = matchedMarkets.findIndex(m => m.id === originId);
+      if (originIdx > 0) {
+        const [originMarket] = matchedMarkets.splice(originIdx, 1);
+        matchedMarkets.unshift(originMarket);
+      }
+    }
+
+    return matchedMarkets;
+  }, [indexedMarketProducts, debouncedSearchQuery, debouncedMaxPrice, showFavorites, preSearchMarketOrigin?.marketId]);
 
   // Only save & pin successful searches ("sonucu cikan aramalar")
   useEffect(() => {
@@ -5969,16 +6168,36 @@ const App: React.FC = () => {
         ]
       : activeGroups;
 
-    return [...rotatedActive, ...expiredGroups];
-  }, [activeMarketNormalFilteredProducts, activeMarketCatalog?.endDate, isDetailSearchActive, sortProductsByDiscountWithExpiredLast]);
+    const baseOrdered = [...rotatedActive, ...expiredGroups];
+    const pinnedCat = activeMarketId ? pinnedCategoryByMarket[activeMarketId] : undefined;
+    if (pinnedCat && pinnedCat !== UPCOMING_CATEGORY_NAME) {
+      const pinnedIdx = baseOrdered.findIndex(g => g.name === pinnedCat);
+      if (pinnedIdx > 0) {
+        const pinnedGroup = baseOrdered[pinnedIdx];
+        return [pinnedGroup, ...baseOrdered.slice(0, pinnedIdx), ...baseOrdered.slice(pinnedIdx + 1)];
+      }
+    }
+    return baseOrdered;
+  }, [activeMarketNormalFilteredProducts, activeMarketCatalog?.endDate, isDetailSearchActive, sortProductsByDiscountWithExpiredLast, activeMarketId, pinnedCategoryByMarket]);
+
+  const pinnedUpcomingFirst = Boolean(
+    activeMarketId &&
+    pinnedCategoryByMarket[activeMarketId] === UPCOMING_CATEGORY_NAME &&
+    activeMarketFilteredUpcomingProducts.length > 0
+  );
 
   const activeMarketCategoriesWithCounts = useMemo(() => {
     const list = orderedNormalCategoryGroups.map(g => ({ name: g.name, count: g.products.length }));
     if (activeMarketFilteredUpcomingProducts.length > 0) {
-      list.push({ name: UPCOMING_CATEGORY_NAME, count: activeMarketFilteredUpcomingProducts.length });
+      const upcomingEntry = { name: UPCOMING_CATEGORY_NAME, count: activeMarketFilteredUpcomingProducts.length };
+      if (pinnedUpcomingFirst) {
+        list.unshift(upcomingEntry);
+      } else {
+        list.push(upcomingEntry);
+      }
     }
     return list;
-  }, [orderedNormalCategoryGroups, activeMarketFilteredUpcomingProducts]);
+  }, [orderedNormalCategoryGroups, activeMarketFilteredUpcomingProducts, pinnedUpcomingFirst]);
 
   const activeMarketHasCategories =
     activeMarketCategoriesWithCounts.length > 0 &&
@@ -6003,49 +6222,40 @@ const App: React.FC = () => {
     const orderedUpcoming = isDetailSearchActive
       ? sortProductsByDiscountWithExpiredLast(activeMarketFilteredUpcomingProducts, catEndDate)
       : sortProductsNewestFirstWithExpiredLast(activeMarketFilteredUpcomingProducts, catEndDate);
-    return [...orderedNormal, ...orderedUpcoming];
-  }, [activeMarketNormalFilteredProducts, activeMarketFilteredUpcomingProducts, activeMarketHasCategories, orderedNormalCategoryGroups, activeMarketCatalog?.endDate, isDetailSearchActive, sortProductsByDiscountWithExpiredLast]);
+    return pinnedUpcomingFirst
+      ? [...orderedUpcoming, ...orderedNormal]
+      : [...orderedNormal, ...orderedUpcoming];
+  }, [activeMarketNormalFilteredProducts, activeMarketFilteredUpcomingProducts, activeMarketHasCategories, orderedNormalCategoryGroups, activeMarketCatalog?.endDate, isDetailSearchActive, sortProductsByDiscountWithExpiredLast, pinnedUpcomingFirst]);
 
   const scrollToActiveCategorySection = useCallback((categoryName: string) => {
     if (!activeMarketObj) return;
-    clickedCategoryRef.current = categoryName;
     const isUpcomingTarget = categoryName === UPCOMING_CATEGORY_NAME;
-    const firstIdx = activeMarketFullOrderedProducts.findIndex(p => {
-      const cat = (p as any)._isUpcoming ? UPCOMING_CATEGORY_NAME : ((p.category || 'Digər').trim() || 'Digər');
-      return cat === categoryName;
-    });
-    if (firstIdx < 0) return;
-
-    const currentStart = detailStartOffset;
-    const currentEnd = detailStartOffset + visibleDetailCount;
-    const neededEnd = isUpcomingTarget ? activeMarketFullOrderedProducts.length : firstIdx + 24;
-    if (firstIdx >= currentStart && (firstIdx < currentEnd && currentEnd >= neededEnd)) {
-      const targetId = `category-section-${activeMarketObj.id}-${encodeURIComponent(categoryName)}`;
-      const existingEl = document.getElementById(targetId);
-      const measuredHeader = stickyHeaderRef.current?.offsetHeight || stickyHeaderHeight;
-      const headerOffset = measuredHeader;
-      const desiredY = existingEl ? existingEl.getBoundingClientRect().top + window.scrollY - headerOffset - 8 : 0;
-      const maxScrollableY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
-
-      if (firstIdx <= currentStart + 8 || desiredY <= maxScrollableY + 12) {
-        pendingCategoryScrollRef.current = null;
-        performCategoryScrollAndAnimate(activeMarketObj.id, categoryName, { skipSlideAnim: isUpcomingTarget });
-        return;
-      }
-    }
-
+    clickedCategoryRef.current = categoryName;
+    pendingCategoryScrollRef.current = null;
     upwardPrependAnchorRef.current = null;
     isUpwardLoadingRef.current = false;
-    jumpSettledAtRef.current = Date.now() + 420;
-    pendingCategoryScrollRef.current = { marketId: activeMarketObj.id, category: categoryName };
-    if (firstIdx <= 36 || (currentStart === 0 && firstIdx <= currentEnd + 24)) {
-      setDetailStartOffset(0);
-      setVisibleDetailCount(prev => Math.max(prev, neededEnd));
-    } else {
-      setDetailStartOffset(firstIdx);
-      setVisibleDetailCount(isUpcomingTarget ? Math.max(24, activeMarketFullOrderedProducts.length - firstIdx) : 24);
+    jumpSettledAtRef.current = Date.now() + 300;
+
+    setPinnedCategoryByMarket(prev => (
+      prev[activeMarketObj.id] === categoryName
+        ? prev
+        : { ...prev, [activeMarketObj.id]: categoryName }
+    ));
+
+    setDetailStartOffset(0);
+    setVisibleDetailCount(isUpcomingTarget ? Math.max(24, activeMarketFilteredUpcomingProducts.length) : 24);
+
+    if (categoryStripScrollRef.current) {
+      categoryStripScrollRef.current.scrollTo({ left: 0, behavior: 'smooth' });
     }
-  }, [activeMarketObj, activeMarketFullOrderedProducts, detailStartOffset, visibleDetailCount, stickyHeaderHeight, performCategoryScrollAndAnimate]);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+
+    window.setTimeout(() => {
+      if (clickedCategoryRef.current === categoryName) {
+        clickedCategoryRef.current = null;
+      }
+    }, 350);
+  }, [activeMarketObj, activeMarketFilteredUpcomingProducts.length]);
   scrollToActiveCategorySectionRef.current = scrollToActiveCategorySection;
 
   useLayoutEffect(() => {
@@ -6066,30 +6276,82 @@ const App: React.FC = () => {
 
   // Non-visual SEO metadata, canonical URL, OpenGraph & Schema.org JSON-LD synchronization
   useEffect(() => {
-    const baseTitle = 'endirim.net – Market Endirimləri və Qiymət Müqayisəsi';
-    const baseDescription = 'Oba, Araz, Bravo, Bazarstore, Rahat, Bolmart və digər marketlərin endirim kataloqlarını izləyin, ərzaq qiymətlərini müqayisə edib qənaət edin.';
+    const origin = window.location.origin;
+    const baseTitle = 'Endirim.net – Market Endirimləri və Qiymət Müqayisəsi';
+    const baseDescription = 'Oba, Araz, Bravo, Al Market, TamStore, Bazarstore, Rahat, Bolmart market endirimləri və kataloqları. Gündəlik qiymətləri müqayisə edib qənaət edin.';
+    const baseKeywords = 'market endirimləri, market endirimleri, endirim, oba market endirimləri, oba market endirimleri, araz market endirimləri, araz market endirimleri, bravo market endirimləri, bravo market endirimleri, al market endirimləri, al market endirimleri, tamstore market endirimləri, bazarstore market endirimləri, rahat market endirimləri, neptun market endirimləri, bolmart market endirimləri, grandmart market endirimləri, megastore market endirimləri, omid endirimləri, endirim kataloqu, qiymət müqayisəsi, Endirim.net';
+    const defaultOgImage = 'https://endirim.net/favicon-512x512.png';
+    const toSafeHttpUrl = (raw?: string | null): string | undefined => {
+      if (!raw) return undefined;
+      const trimmed = raw.trim();
+      return /^https?:\/\//i.test(trimmed) ? trimmed : undefined;
+    };
+    const toIsoPrice = (raw?: string | number | null): string | undefined => {
+      if (raw === null || raw === undefined) return undefined;
+      const cleaned = String(raw).replace(',', '.').replace(/[^0-9.]/g, '');
+      const num = parseFloat(cleaned);
+      return Number.isFinite(num) && num > 0 ? num.toFixed(2) : undefined;
+    };
+    const toIsoDate = (raw?: string | null): string | undefined => {
+      if (!raw) return undefined;
+      const trimmed = raw.trim();
+      return /^\d{4}-\d{2}-\d{2}/.test(trimmed) ? trimmed.slice(0, 10) : undefined;
+    };
+    const buildMarketEndirimPhrases = (rawName: string) => {
+      const cleanName = rawName.trim();
+      const hasMarketWord = /\bmarket\b/i.test(cleanName);
+      const baseName = cleanName.replace(/\s+market$/i, '').trim() || cleanName;
+      const azLabel = hasMarketWord ? `${cleanName} endirimləri` : `${cleanName} market endirimləri`;
+      const asciiLabel = hasMarketWord ? `${cleanName} endirimleri` : `${cleanName} market endirimleri`;
+      return { baseName, azLabel, asciiLabel };
+    };
 
     let pageTitle = baseTitle;
     let pageDescription = baseDescription;
+    let pageKeywords = baseKeywords;
+    let ogImage = defaultOgImage;
+    let ogImageAlt = 'Endirim.net – Market Endirimləri və Qiymət Müqayisəsi';
+    let robotsContent = 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1';
 
     if (viewProduct?.product) {
       const pName = viewProduct.product.productName;
       const mName = viewProduct.marketName;
-      pageTitle = `${pName} (${viewProduct.product.newPrice} ₼) – ${mName} | endirim.net`;
-      pageDescription = `${mName} mağazasında ${pName} endirimli qiyməti ${viewProduct.product.newPrice} ₼. Digər marketlərlə qiyməti müqayisə edin.`;
+      const { azLabel, asciiLabel } = buildMarketEndirimPhrases(mName);
+      const oldP = viewProduct.product.oldPrice && viewProduct.product.oldPrice !== '---'
+        ? ` (əvvəl ${viewProduct.product.oldPrice} ₼)`
+        : '';
+      pageTitle = `${pName} (${viewProduct.product.newPrice} ₼) – ${mName} | Endirim.net`;
+      pageDescription = `${mName} mağazasında ${pName} endirimli qiyməti ${viewProduct.product.newPrice} ₼${oldP}. Digər marketlərlə qiyməti müqayisə edib qənaət edin.`;
+      pageKeywords = `${pName}, ${azLabel}, ${asciiLabel}, market endirimləri, market endirimleri, Endirim.net`;
+      ogImage = toSafeHttpUrl(getExplicitProductImageUrl(viewProduct.product)) || defaultOgImage;
+      ogImageAlt = `${pName} – ${mName}`;
     } else if (debouncedSearchQuery.trim().length > 0) {
       const q = debouncedSearchQuery.trim();
-      pageTitle = `«${q}» axtarış nəticələri – endirim.net`;
-      pageDescription = `«${q}» üzrə Oba, Araz, Bravo, Bazarstore və digər marketlərdəki ən sərfəli endirim qiymətlərini müqayisə edin.`;
+      pageTitle = `«${q}» axtarış nəticələri – Endirim.net`;
+      pageDescription = `«${q}» üzrə Oba, Araz, Bravo, Bazarstore və digər market endirimləri qiymətlərini müqayisə edin.`;
+      robotsContent = 'noindex, follow';
     } else if (showFavorites) {
-      pageTitle = 'Seçilənlər – endirim.net';
+      pageTitle = 'Seçilənlər – Endirim.net';
       pageDescription = 'Yadda saxladığınız endirimli məhsulları bir yerdə izləyin.';
+      robotsContent = 'noindex, follow';
     } else if (showUpcomingView) {
-      pageTitle = 'Sabah başlayan endirimlər – endirim.net';
-      pageDescription = 'Sabahdan etibarən marketlərdə başlayacaq yeni endirimli məhsulları əvvəlcədən izləyin.';
+      pageTitle = 'Sabah başlayan market endirimləri – Endirim.net';
+      pageDescription = 'Sabahdan etibarən marketlərdə başlayacaq yeni endirimli məhsulları və kampaniyaları əvvəlcədən izləyin.';
+      pageKeywords = `sabah başlayan endirimlər, market endirimləri, market endirimleri, Endirim.net`;
     } else if (activeMarketObj) {
-      pageTitle = `${activeMarketObj.name} Endirim Kataloqu – endirim.net`;
-      pageDescription = `${activeMarketObj.name} üzrə ${activeMarketFilteredProducts.length} endirimli məhsulu və aktual kampaniya qiymətlərini izləyin.`;
+      const { baseName, azLabel, asciiLabel } = buildMarketEndirimPhrases(activeMarketObj.name);
+      const activeCount = activeMarketFilteredProducts.length;
+      const topPct = activeMarketFilteredProducts.reduce((max, p) => {
+        const pct = Math.round(getProductDiscountPercent(p));
+        return pct > max && pct < 100 ? pct : max;
+      }, 0);
+      const endDateLabel = activeMarketCatalog?.endDate ? ` Kataloq ${activeMarketCatalog.endDate} tarixinədək.` : '';
+      const pctLabel = topPct > 0 ? ` ${topPct}%-dək endirimlər.` : '';
+      pageTitle = `${azLabel} və Kataloqu | Endirim.net`;
+      pageDescription = `${azLabel}: ${activeCount} endirimli məhsul və aktual kampaniya qiymətləri.${pctLabel}${endDateLabel}`.slice(0, 160);
+      pageKeywords = `${azLabel}, ${asciiLabel}, ${baseName} endirimləri, ${baseName} endirimleri, ${baseName} kataloq, market endirimləri, market endirimleri, Endirim.net`;
+      ogImage = toSafeHttpUrl(activeMarketObj.logoUrl) || defaultOgImage;
+      ogImageAlt = azLabel;
     }
 
     document.title = pageTitle;
@@ -6104,7 +6366,7 @@ const App: React.FC = () => {
       el.setAttribute('content', content);
     };
 
-    const canonicalUrl = `${window.location.origin}${window.location.pathname}`;
+    const canonicalUrl = `${origin}${window.location.pathname}`;
     let canonicalLink = document.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
     if (!canonicalLink) {
       canonicalLink = document.createElement('link');
@@ -6114,12 +6376,17 @@ const App: React.FC = () => {
     canonicalLink.setAttribute('href', canonicalUrl);
 
     upsertMeta('name', 'description', pageDescription);
-    upsertMeta('property', 'og:site_name', 'Market Endirimləri');
+    upsertMeta('name', 'keywords', pageKeywords);
+    upsertMeta('name', 'robots', robotsContent);
+    upsertMeta('property', 'og:site_name', 'Endirim.net');
     upsertMeta('property', 'og:url', canonicalUrl);
     upsertMeta('property', 'og:title', pageTitle);
     upsertMeta('property', 'og:description', pageDescription);
+    upsertMeta('property', 'og:image', ogImage);
+    upsertMeta('property', 'og:image:alt', ogImageAlt);
     upsertMeta('name', 'twitter:title', pageTitle);
     upsertMeta('name', 'twitter:description', pageDescription);
+    upsertMeta('name', 'twitter:image', ogImage);
 
     let ldScript = document.getElementById('dynamic-seo-jsonld') as HTMLScriptElement | null;
     if (!ldScript) {
@@ -6129,98 +6396,190 @@ const App: React.FC = () => {
       document.head.appendChild(ldScript);
     }
 
-    const structuredData = viewProduct?.product
-      ? {
-          '@context': 'https://schema.org',
-          '@type': 'Product',
-          name: viewProduct.product.productName,
-          category: viewProduct.product.category,
-          offers: {
-            '@type': 'Offer',
-            price: String(viewProduct.product.newPrice).replace(',', '.').replace(/[^0-9.]/g, '') || '0',
-            priceCurrency: 'AZN',
-            seller: {
-              '@type': 'Organization',
-              name: viewProduct.marketName
-            }
-          }
-        }
-      : {
-          '@context': 'https://schema.org',
-          '@type': 'CollectionPage',
-          name: pageTitle,
-          description: pageDescription,
-          url: canonicalUrl,
-          inLanguage: 'az',
-          ...(activeMarketObj
-            ? {
-                about: {
-                  '@type': 'GroceryStore',
-                  name: activeMarketObj.name,
-                  url: canonicalUrl
-                }
-              }
-            : {}),
-          isPartOf: {
-            '@type': 'WebSite',
-            name: 'Market Endirimləri',
-            alternateName: 'endirim.net',
-            url: `${window.location.origin}/`
-          }
-        };
+    const graph: Record<string, any>[] = [];
 
-    ldScript.textContent = JSON.stringify(structuredData);
+    if (viewProduct?.product) {
+      const productImg = toSafeHttpUrl(getExplicitProductImageUrl(viewProduct.product));
+      const validUntil = toIsoDate(extractProductEndDate(viewProduct.product, viewProduct.catalogEndDate));
+      const matchedMarket = displayMarkets.find(
+        m => m.id === viewProduct.marketId || m.name.trim().toLowerCase() === (viewProduct.marketName || '').trim().toLowerCase()
+      );
+      const breadcrumbItems: Record<string, any>[] = [
+        { '@type': 'ListItem', position: 1, name: 'Ana Səhifə', item: `${origin}/` },
+      ];
+      if (matchedMarket) {
+        breadcrumbItems.push({
+          '@type': 'ListItem',
+          position: 2,
+          name: matchedMarket.name,
+          item: `${origin}/${getMarketSlug(matchedMarket)}`,
+        });
+      }
+      breadcrumbItems.push({
+        '@type': 'ListItem',
+        position: breadcrumbItems.length + 1,
+        name: viewProduct.product.productName,
+        item: canonicalUrl,
+      });
+
+      graph.push({
+        '@type': 'Product',
+        name: viewProduct.product.productName,
+        category: viewProduct.product.category || 'Digər',
+        ...(productImg ? { image: productImg } : {}),
+        offers: {
+          '@type': 'Offer',
+          url: canonicalUrl,
+          price: toIsoPrice(viewProduct.product.newPrice) || '0',
+          priceCurrency: 'AZN',
+          availability: 'https://schema.org/InStock',
+          ...(validUntil ? { priceValidUntil: validUntil } : {}),
+          seller: {
+            '@type': 'Organization',
+            name: viewProduct.marketName,
+          },
+        },
+      });
+      graph.push({
+        '@type': 'BreadcrumbList',
+        itemListElement: breadcrumbItems,
+      });
+    } else if (activeMarketObj) {
+      const { azLabel, asciiLabel } = buildMarketEndirimPhrases(activeMarketObj.name);
+      const marketLogo = toSafeHttpUrl(activeMarketObj.logoUrl);
+      const marketUrl = `${origin}/${getMarketSlug(activeMarketObj)}`;
+      graph.push({
+        '@type': 'CollectionPage',
+        name: pageTitle,
+        description: pageDescription,
+        url: canonicalUrl,
+        inLanguage: 'az',
+        about: {
+          '@type': 'GroceryStore',
+          name: activeMarketObj.name,
+          alternateName: [azLabel, asciiLabel],
+          url: marketUrl,
+          ...(marketLogo ? { image: marketLogo } : {}),
+        },
+        isPartOf: {
+          '@type': 'WebSite',
+          name: 'Endirim.net',
+          alternateName: ['endirim.net', 'Market Endirimləri', 'market endirimleri'],
+          url: `${origin}/`,
+        },
+      });
+      graph.push({
+        '@type': 'BreadcrumbList',
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: 'Ana Səhifə', item: `${origin}/` },
+          { '@type': 'ListItem', position: 2, name: azLabel, item: marketUrl },
+        ],
+      });
+
+      const topDeals = activeMarketFilteredProducts
+        .filter(p => p && p.productName && toIsoPrice(p.newPrice))
+        .slice(0, 10);
+      if (topDeals.length > 0) {
+        graph.push({
+          '@type': 'ItemList',
+          name: `${azLabel} – aktual məhsullar`,
+          numberOfItems: activeMarketFilteredProducts.length,
+          itemListElement: topDeals.map((p, idx) => {
+            const pImg = toSafeHttpUrl(getExplicitProductImageUrl(p));
+            const validUntil = toIsoDate(extractProductEndDate(p, activeMarketCatalog?.endDate));
+            return {
+              '@type': 'ListItem',
+              position: idx + 1,
+              item: {
+                '@type': 'Product',
+                name: p.productName,
+                category: p.category || 'Digər',
+                ...(pImg ? { image: pImg } : {}),
+                offers: {
+                  '@type': 'Offer',
+                  url: marketUrl,
+                  price: toIsoPrice(p.newPrice),
+                  priceCurrency: 'AZN',
+                  availability: 'https://schema.org/InStock',
+                  ...(validUntil ? { priceValidUntil: validUntil } : {}),
+                  seller: {
+                    '@type': 'Organization',
+                    name: activeMarketObj.name,
+                  },
+                },
+              },
+            };
+          }),
+        });
+      }
+    } else {
+      graph.push({
+        '@type': 'CollectionPage',
+        name: pageTitle,
+        description: pageDescription,
+        url: canonicalUrl,
+        inLanguage: 'az',
+        isPartOf: {
+          '@type': 'WebSite',
+          name: 'Endirim.net',
+          alternateName: ['endirim.net', 'Market Endirimləri', 'market endirimleri'],
+          url: `${origin}/`,
+        },
+      });
+      if (sortedMarkets.length > 0 && !showFavorites && !showUpcomingView && !debouncedSearchQuery.trim()) {
+        graph.push({
+          '@type': 'ItemList',
+          name: 'Azərbaycan Market Endirimləri və Kataloqları',
+          numberOfItems: sortedMarkets.length,
+          itemListElement: sortedMarkets.map((m, idx) => {
+            const mLogo = toSafeHttpUrl(m.logoUrl);
+            return {
+              '@type': 'ListItem',
+              position: idx + 1,
+              item: {
+                '@type': 'GroceryStore',
+                name: m.name,
+                url: `${origin}/${getMarketSlug(m)}`,
+                ...(mLogo ? { image: mLogo } : {}),
+              },
+            };
+          }),
+        });
+      }
+    }
+
+    ldScript.textContent = JSON.stringify({
+      '@context': 'https://schema.org',
+      '@graph': graph,
+    });
   }, [
     viewProduct,
     debouncedSearchQuery,
     showFavorites,
     showUpcomingView,
     activeMarketObj,
-    activeMarketFilteredProducts.length
+    activeMarketCatalog?.endDate,
+    activeMarketFilteredProducts,
+    sortedMarkets,
+    displayMarkets,
   ]);
 
   const isInitialOpeningLoading =
     isLoading ||
     (isCloudConnected && !hasCloudMarketsArrived && initialCachedMarkets === null && !cloudWaitTimedOut);
 
-  const [showOpeningSplash, setShowOpeningSplash] = useState(() => isInitialOpeningLoading);
-  const [isOpeningSplashFading, setIsOpeningSplashFading] = useState(false);
-
-  useEffect(() => {
-    if (isInitialOpeningLoading) {
-      setShowOpeningSplash(true);
-      setIsOpeningSplashFading(false);
-      return;
-    }
-    setIsOpeningSplashFading(true);
-    const timer = window.setTimeout(() => {
-      setShowOpeningSplash(false);
-      setIsOpeningSplashFading(false);
-    }, 380);
-    return () => window.clearTimeout(timer);
-  }, [isInitialOpeningLoading]);
-
   return (
     <>
-      {showOpeningSplash && (
+      {isInitialOpeningLoading && (
         <div
-          className={`fixed inset-0 z-[200] flex flex-col items-center justify-center transition-[opacity,backdrop-filter,background-color,transform] duration-[350ms] ease-out ${
-            isOpeningSplashFading
-              ? 'opacity-0 bg-slate-100/0 backdrop-blur-none scale-[1.015] pointer-events-none'
-              : 'opacity-100 bg-slate-100/35 backdrop-blur-md scale-100'
-          }`}
+          aria-hidden="true"
+          className="fixed top-0 left-0 right-0 z-[200] h-[2.5px] overflow-hidden bg-blue-100/70 pointer-events-none"
         >
-          <div className="mb-4 sm:mb-6 relative">
-            <div className="absolute inset-0 bg-green-100 rounded-full blur-xl opacity-60 animate-pulse" />
-            <ShoppingCart className="w-14 h-14 sm:w-16 sm:h-16 text-green-600 animate-spin" strokeWidth={1.5} />
-          </div>
-          <h2 className="text-2xl sm:text-3xl font-black text-gray-800 tracking-tight drop-shadow-[0_1px_2px_rgba(255,255,255,0.9)]">
-            endirim<span className="text-green-600">.net</span>
-          </h2>
-          <p className="text-xs text-gray-600 mt-1.5 font-semibold animate-pulse">Yüklənir...</p>
+          <div className="h-full w-[38%] rounded-full bg-gradient-to-r from-[#1d4ed8] via-blue-500 to-emerald-600 animate-[topLoadSlide_1.15s_cubic-bezier(0.4,0,0.2,1)_infinite]" />
         </div>
       )}
-      <div className={`min-h-screen pb-36 sm:pb-40 font-sans flex flex-col opacity-100 ${(isHomeView || isSearchResultsViewportMode || (!showFavorites && !showUpcomingView && activeMarketId !== null && activeMarketObj)) ? 'bg-[#f6f8f7]' : 'bg-white'}`}>
+      <div className={`min-h-screen pb-44 sm:pb-48 font-sans flex flex-col opacity-100 ${(isHomeView || isSearchResultsViewportMode || (!showFavorites && !showUpcomingView && activeMarketId !== null && activeMarketObj)) ? 'bg-[#f6f8f7]' : 'bg-white'}`}>
+        <SnowfallOverlay />
         {/* --- UNIFIED STICKY HEADER & MARKET SWITCHER --- */}
         <div
           ref={stickyHeaderRef}
@@ -6276,11 +6635,11 @@ const App: React.FC = () => {
                             handleSelectMarket(null);
                           }
                         }}
-                        className="w-10 h-10 bg-white hover:bg-gray-50 active:scale-95 text-[#141715] rounded-full border border-gray-200/85 shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition-all flex items-center justify-center shrink-0 cursor-pointer"
+                        className="w-10 h-10 bg-white hover:bg-gray-50 active:scale-95 text-[#172e63] rounded-full border border-gray-200/85 shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition-all flex items-center justify-center shrink-0 cursor-pointer"
                         title={searchReturnState ? "Axtarış nəticələrinə qayıt" : "Geri qayıt"}
                         aria-label={searchReturnState ? "Axtarış nəticələrinə qayıt" : "Geri qayıt"}
                       >
-                        <ArrowLeft className="w-4.5 h-4.5 text-[#141715]" strokeWidth={2.2} />
+                        <ArrowLeft className="w-4.5 h-4.5 text-[#172e63]" strokeWidth={2.2} />
                       </button>
 
                       <div className="relative min-w-0 flex-1">
@@ -6312,10 +6671,10 @@ const App: React.FC = () => {
                                 title="Bütün marketləri gör və seç"
                                 className="flex items-center gap-1 min-w-0 text-left rounded-lg px-1 -mx-1 py-0.5 hover:bg-black/5 active:bg-black/10 transition-colors cursor-pointer group"
                               >
-                                <h2 className="text-[15.5px] sm:text-lg font-extrabold text-[#141715] truncate tracking-tight leading-tight">
+                                <h2 className="text-[15.5px] sm:text-lg font-extrabold text-[#172e63] truncate tracking-tight leading-tight">
                                   {activeMarketObj.name}
                                 </h2>
-                                <ChevronDown className={`w-4 h-4 text-gray-400 group-hover:text-[#141715] shrink-0 transition-transform duration-200 ${isMarketSwitcherOpen ? 'rotate-180 text-[#141715]' : ''}`} />
+                                <ChevronDown className={`w-4 h-4 text-gray-400 group-hover:text-[#172e63] shrink-0 transition-transform duration-200 ${isMarketSwitcherOpen ? 'rotate-180 text-[#172e63]' : ''}`} />
                               </button>
                               {activeDateStatus.label && (
                                 <span className={`hidden sm:inline-block text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${activeDateStatus.isActive ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-gray-100 text-gray-500 border-gray-200"}`}>
@@ -6393,7 +6752,7 @@ const App: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => handleChangeProductViewMode('grid')}
-                              className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer ${productViewMode === 'grid' ? 'bg-[#141715] text-white shadow-2xs' : 'text-gray-500 hover:text-[#141715]'}`}
+                              className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer ${productViewMode === 'grid' ? 'bg-[#1d4ed8] text-white shadow-2xs' : 'text-gray-500 hover:text-[#172e63]'}`}
                               title="3-lü cərgə"
                             >
                               <Grid3x3 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
@@ -6401,7 +6760,7 @@ const App: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => handleChangeProductViewMode('two')}
-                              className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer ${productViewMode === 'two' ? 'bg-[#141715] text-white shadow-2xs' : 'text-gray-500 hover:text-[#141715]'}`}
+                              className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer ${productViewMode === 'two' ? 'bg-[#1d4ed8] text-white shadow-2xs' : 'text-gray-500 hover:text-[#172e63]'}`}
                               title="2-li cərgə"
                             >
                               <Grid2x2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
@@ -6472,10 +6831,10 @@ const App: React.FC = () => {
                                 isActiveCat
                                   ? (isUpcomingCat
                                       ? 'bg-emerald-700 text-white border-emerald-700 shadow-xs'
-                                      : 'bg-[#141715] text-white border-[#141715] shadow-xs')
+                                      : 'bg-[#1d4ed8] text-white border-[#1d4ed8] shadow-xs')
                                   : (isUpcomingCat
                                       ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100/70'
-                                      : 'bg-white text-[#141715] border-gray-200/85 hover:border-gray-300 shadow-[0_1px_2px_rgba(0,0,0,0.02)]')
+                                      : 'bg-white text-[#172e63] border-gray-200/85 hover:border-gray-300 shadow-[0_1px_2px_rgba(0,0,0,0.02)]')
                               }`}
                             >
                               {isUpcomingCat && (
@@ -6736,16 +7095,20 @@ const App: React.FC = () => {
                                       }}
                                       isFavorite={true}
                                       onToggleFavorite={() => toggleFavorite(product, product.marketId)}
-                                      onExportInstagram={isAdmin ? () => exportGeneralProductPosterPng(
-                                        product,
-                                        {
-                                          id: market?.id || product.marketId,
-                                          name: marketName,
-                                          logoUrl: market?.logoUrl,
-                                          logoPlaceholder: market?.logoPlaceholder || marketName[0] || 'M'
-                                        },
-                                        market?.catalogs?.[0]?.endDate
-                                      ) : undefined}
+                                      onExportInstagram={isAdmin ? () => {
+                                        void import('./components/OpportunityInstagramModal').then((m) =>
+                                          m.exportGeneralProductPosterPng(
+                                            product,
+                                            {
+                                              id: market?.id || product.marketId,
+                                              name: marketName,
+                                              logoUrl: market?.logoUrl,
+                                              logoPlaceholder: market?.logoPlaceholder || marketName[0] || 'M'
+                                            },
+                                            market?.catalogs?.[0]?.endDate
+                                          )
+                                        );
+                                      } : undefined}
                                     />
                                  </div>
                               </div>
@@ -6984,15 +7347,15 @@ const App: React.FC = () => {
                                             setDebouncedSearchQuery('');
                                             setIsSearching(false);
                                           }}
-                                          className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white hover:bg-gray-50 active:scale-95 text-[#141715] border border-gray-200/85 shadow-[0_1px_2px_rgba(0,0,0,0.04)] flex items-center justify-center transition-all cursor-pointer shrink-0"
+                                          className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white hover:bg-gray-50 active:scale-95 text-[#172e63] border border-gray-200/85 shadow-[0_1px_2px_rgba(0,0,0,0.04)] flex items-center justify-center transition-all cursor-pointer shrink-0"
                                           title="Axtarışı təmizlə və geri qayıt"
                                           aria-label="Axtarışı təmizlə və geri qayıt"
                                         >
-                                          <ArrowLeft className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-[#141715]" strokeWidth={2.2} />
+                                          <ArrowLeft className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-[#172e63]" strokeWidth={2.2} />
                                         </button>
                                         <div className="flex items-center gap-1.5 min-w-0">
                                           <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-600 shrink-0" />
-                                          <span className="text-sm sm:text-base font-extrabold text-[#141715] truncate">
+                                          <span className="text-sm sm:text-base font-extrabold text-[#172e63] truncate">
                                             {displayedQueryText}
                                           </span>
                                           {!isSearchPending && (
@@ -7004,7 +7367,7 @@ const App: React.FC = () => {
                                       </div>
                                     ) : (
                                       <div className="flex items-center gap-1.5 min-w-0">
-                                        <span className="text-sm sm:text-base font-extrabold text-[#141715]">Nəticələr</span>
+                                        <span className="text-sm sm:text-base font-extrabold text-[#172e63]">Nəticələr</span>
                                         {!isSearchPending && (
                                           <span className="inline-flex items-center text-[11px] sm:text-xs font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200/90 px-2 py-0.5 rounded-full shrink-0 tabular-nums leading-none">
                                             {totalSearchResultsCount} nəticə
@@ -7017,7 +7380,7 @@ const App: React.FC = () => {
                                     <button
                                       type="button"
                                       onClick={() => handleChangeProductViewMode('grid')}
-                                      className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer ${productViewMode === 'grid' ? 'bg-[#141715] text-white shadow-2xs' : 'text-gray-500 hover:text-[#141715]'}`}
+                                      className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer ${productViewMode === 'grid' ? 'bg-[#1d4ed8] text-white shadow-2xs' : 'text-gray-500 hover:text-[#172e63]'}`}
                                       title="3-lü cərgə"
                                     >
                                       <Grid3x3 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
@@ -7025,7 +7388,7 @@ const App: React.FC = () => {
                                     <button
                                       type="button"
                                       onClick={() => handleChangeProductViewMode('two')}
-                                      className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer ${productViewMode === 'two' ? 'bg-[#141715] text-white shadow-2xs' : 'text-gray-500 hover:text-[#141715]'}`}
+                                      className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer ${productViewMode === 'two' ? 'bg-[#1d4ed8] text-white shadow-2xs' : 'text-gray-500 hover:text-[#172e63]'}`}
                                       title="2-li cərgə"
                                     >
                                       <Grid2x2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
@@ -7036,7 +7399,7 @@ const App: React.FC = () => {
                                 {!isSearchPending && filteredMarketData.length > 0 && (
                                   <div
                                     ref={searchChipsRowRef}
-                                    style={{ boxShadow: 'inset 0 -1px 0 0 rgba(209, 213, 219, 0.9)' }}
+                                    style={{ boxShadow: 'inset 0 -1px 0 0 #000000' }}
                                     className="px-2.5 sm:px-6 lg:px-8 flex items-end gap-1 sm:gap-1.5 overflow-x-auto scrollbar-hide pt-1"
                                   >
                                     {filteredMarketData.map((m, idx) => {
@@ -7051,7 +7414,7 @@ const App: React.FC = () => {
                                           aria-label={`${m.name} (${m.filteredProducts.length} məhsul)`}
                                           className={
                                             isActiveChip
-                                              ? 'relative z-20 inline-flex items-center gap-2 sm:gap-2.5 px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-t-xl border bg-white text-gray-900 border-gray-200/90 border-b-white shrink-0 cursor-pointer select-none transition-colors duration-150'
+                                              ? 'relative z-20 inline-flex items-center gap-2 sm:gap-2.5 px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-t-xl border bg-white text-gray-900 border-black border-b-white shrink-0 cursor-pointer select-none transition-colors duration-150'
                                               : 'relative z-10 inline-flex items-center justify-center px-2 sm:px-2.5 py-1.5 sm:py-2 rounded-t-xl border border-transparent bg-white/60 hover:bg-white/95 text-gray-600 hover:text-gray-900 shrink-0 cursor-pointer select-none transition-colors duration-150'
                                           }
                                           title={`${m.name} (${m.filteredProducts.length} məhsul)`}
@@ -7270,16 +7633,16 @@ const App: React.FC = () => {
                       <div className="w-full space-y-3.5 sm:space-y-5">
                         {/* 1. Market Logos Strip with Top-Right Red Product Count Bubbles */}
                         {sortedMarkets.length === 0 && isCloudConnected && !hasCloudMarketsArrived ? (
-                          <div className="flex items-start gap-2.5 sm:gap-3.5 overflow-hidden pt-2.5 pb-1 px-0.5" aria-hidden="true">
+                          <div className="flex items-start gap-2.5 sm:gap-3.5 md:gap-4 overflow-hidden pt-2.5 pb-1 px-0.5" aria-hidden="true">
                             {Array.from({ length: 6 }).map((_, idx) => (
-                              <div key={`logo-skel-${idx}`} className="w-[62px] sm:w-[70px] shrink-0 flex flex-col items-center gap-1.5">
-                                <div className="w-[56px] h-[56px] sm:w-[64px] sm:h-[64px] rounded-[18px] bg-slate-200/80 animate-pulse" />
+                              <div key={`logo-skel-${idx}`} className="w-[62px] sm:w-[70px] md:w-[76px] shrink-0 flex flex-col items-center gap-1.5">
+                                <div className="w-[56px] h-[56px] sm:w-[64px] sm:h-[64px] md:w-[68px] md:h-[68px] rounded-[18px] bg-slate-200/80 animate-pulse" />
                                 <div className="w-10 h-2.5 rounded bg-slate-200/80 animate-pulse" />
                               </div>
                             ))}
                           </div>
                         ) : (
-                          <div className="-mx-1 px-1.5 pt-2.5 pb-1 flex items-start gap-2.5 sm:gap-3.5 overflow-x-auto scrollbar-hide touch-pan-x select-none">
+                          <div className="-mx-1 px-1.5 pt-2.5 pb-1 flex items-start gap-2.5 sm:gap-3.5 md:gap-4 overflow-x-auto scrollbar-hide touch-pan-x select-none">
                             {sortedMarkets.map((market) => {
                               const previewCat = market.catalogs && market.catalogs.length > 0 ? market.catalogs[0] : null;
                               const allProds = (market.catalogs && market.catalogs.length > 0)
@@ -7313,10 +7676,10 @@ const App: React.FC = () => {
                                   key={`story-logo-${market.id}`}
                                   type="button"
                                   onClick={() => handleSelectMarket(market.id)}
-                                  className="relative w-[62px] sm:w-[70px] shrink-0 flex flex-col items-center gap-1.5 group cursor-pointer active:scale-95 transition-transform"
+                                  className="relative w-[62px] sm:w-[70px] md:w-[76px] shrink-0 flex flex-col items-center gap-1.5 group cursor-pointer active:scale-95 transition-transform"
                                   title={`${market.name}: ${activeCount} məhsul`}
                                 >
-                                  <div className={`relative w-[56px] h-[56px] sm:w-[64px] sm:h-[64px] rounded-[18px] p-[2px] border-2 shadow-2xs transition-transform group-hover:scale-105 ${ringClass}`}>
+                                  <div className={`relative w-[56px] h-[56px] sm:w-[64px] sm:h-[64px] md:w-[68px] md:h-[68px] rounded-[18px] p-[2px] border-2 shadow-2xs transition-transform group-hover:scale-105 ${ringClass}`}>
                                     <div className="w-full h-full rounded-[14px] bg-white flex items-center justify-center overflow-hidden">
                                       {market.logoUrl ? (
                                         <img
@@ -7349,29 +7712,26 @@ const App: React.FC = () => {
                           </div>
                         )}
 
-                        {/* 2. Compact 2-Column Hero Row (Left: Dark Daily Shock Deal + Right: Coral Ending Soon — equal compact size) */}
+                        {/* 2. Fixed-Height 2-Column Hero Row (never resizes based on image aspect ratio) */}
                         {dailyShockDeals.length === 0 && isCloudConnected && !hasCloudMarketsArrived ? (
-                          <div className="grid grid-cols-2 gap-2.5 sm:gap-3.5 items-stretch" aria-hidden="true">
-                            <div className="h-[116px] sm:h-[144px] rounded-[22px] sm:rounded-[28px] bg-[#141715]/90 p-2.5 sm:p-4 animate-pulse flex flex-col justify-between">
-                              <div className="h-3 w-28 rounded bg-white/15" />
-                              <div className="flex items-center gap-2.5">
-                                <div className="w-14 h-14 sm:w-18 sm:h-18 rounded-xl bg-white/15 shrink-0" />
-                                <div className="flex-1 space-y-1.5">
-                                  <div className="h-3 w-full rounded bg-white/15" />
-                                  <div className="h-4 w-16 rounded bg-[#c8f135]/40" />
-                                </div>
+                          <div className="grid grid-cols-2 gap-2.5 sm:gap-3.5 md:gap-4 h-[112px] min-[400px]:h-[120px] sm:h-[146px] md:h-[164px] items-stretch" aria-hidden="true">
+                            <div className="h-full min-h-0 overflow-hidden rounded-[20px] sm:rounded-[26px] bg-gradient-to-br from-[#1d4ed8]/90 to-[#1e3a8a]/90 p-1 sm:p-1.5 pr-2.5 sm:pr-4 md:pr-5 animate-pulse flex items-stretch gap-2 sm:gap-3.5 md:gap-4">
+                              <div className="h-full w-[46%] sm:w-[44%] md:w-[42%] max-w-[190px] rounded-[16px] sm:rounded-[20px] bg-white/15 shrink-0" />
+                              <div className="flex-1 flex flex-col justify-center gap-2">
+                                <div className="h-3 w-24 rounded bg-white/15" />
+                                <div className="h-5 w-20 rounded bg-[#ef4444]/40" />
+                                <div className="h-4 w-14 rounded bg-white/15" />
                               </div>
                             </div>
-                            <div className="h-[116px] sm:h-[144px] rounded-[22px] sm:rounded-[28px] bg-gradient-to-br from-[#ff5e3a]/85 to-[#e6331a]/85 p-2.5 sm:p-4 animate-pulse" />
+                            <div className="h-full min-h-0 overflow-hidden rounded-[20px] sm:rounded-[26px] bg-gradient-to-br from-[#ff5e3a]/85 to-[#e6331a]/85 p-2 sm:p-3 md:p-3.5 animate-pulse" />
                           </div>
                         ) : dailyShockDeals.length > 0 ? (
-                          <div className="grid grid-cols-2 gap-2.5 sm:gap-3.5 items-stretch select-none">
-                            {/* LEFT HERO: ŞOK ENDİRİM (rotates sequentially across top-% deals on each page refresh) */}
+                          <div className="grid grid-cols-2 gap-2.5 sm:gap-3.5 md:gap-4 h-[112px] min-[400px]:h-[120px] sm:h-[146px] md:h-[164px] items-stretch select-none">
+                            {/* LEFT HERO: Featured Top Deal (rotates sequentially across diverse top-% deals on each page refresh) */}
                             {(() => {
-                              const shockTopPoolCount = Math.min(dailyShockDeals.length, 10);
+                              const shockTopPoolCount = dailyShockDeals.length;
                               const leadIndex = shockTopPoolCount > 0 ? (PAGE_VISIT_SEQ % shockTopPoolCount) : 0;
                               const leadDeal = dailyShockDeals[leadIndex] || dailyShockDeals[0];
-                              const leadFav = isFavorite(leadDeal.product.productName || '', leadDeal.market.id);
                               const leadNewPrice = String(leadDeal.product.newPrice ?? '').replace(/\s*₼/g, '').trim();
                               const leadOldPrice = leadDeal.product.oldPrice && leadDeal.product.oldPrice !== '---'
                                 ? String(leadDeal.product.oldPrice).replace(/\s*₼/g, '').trim()
@@ -7411,88 +7771,53 @@ const App: React.FC = () => {
                                       });
                                     }
                                   }}
-                                  className="h-full bg-[#141715] hover:bg-[#191d1a] rounded-[22px] sm:rounded-[28px] p-2.5 sm:p-4 text-white flex flex-col justify-between gap-2 shadow-md cursor-pointer group transition-colors"
+                                  className="relative h-full min-h-0 overflow-hidden bg-gradient-to-br from-[#1d4ed8] to-[#1e3a8a] hover:from-[#2563eb] hover:to-[#1d4ed8] rounded-[20px] sm:rounded-[26px] p-1 sm:p-1.5 pr-2.5 sm:pr-4 md:pr-5 text-white flex items-stretch gap-2 sm:gap-3.5 md:gap-4 shadow-md cursor-pointer group transition-all"
                                 >
-                                  <div className="flex items-center justify-between gap-1">
-                                    <div className="flex items-center gap-1 min-w-0">
-                                      <Sparkles className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#c8f135] shrink-0" />
-                                      <span className="text-[11px] sm:text-xs font-black tracking-wide text-[#c8f135] uppercase truncate">
-                                        ŞOK ENDİRİM
-                                      </span>
-                                    </div>
+                                  {/* Product image filling nearly full fixed height & left edge with discount badge overlay */}
+                                  <div className="relative h-full min-h-0 w-[46%] sm:w-[44%] md:w-[42%] max-w-[190px] bg-white rounded-[16px] sm:rounded-[20px] overflow-hidden shadow-xs shrink-0">
                                     {leadDeal.pct > 0 && (
-                                      <span className="bg-red-600 text-white text-[9.5px] sm:text-[11px] font-black px-1.5 py-0.5 rounded-full tabular-nums leading-none shrink-0">
+                                      <span className="absolute top-1 left-1 sm:top-1.5 sm:left-1.5 z-10 bg-red-600 text-white text-[9px] sm:text-[10.5px] font-black px-1.5 py-0.5 rounded-full tabular-nums leading-none shadow-sm">
                                         -{leadDeal.pct}%
                                       </span>
                                     )}
+                                    <MarketPreviewThumb
+                                      product={leadDeal.product}
+                                      highRes={true}
+                                      className="absolute inset-0 w-full h-full bg-white p-0.5 sm:p-1 flex items-center justify-center overflow-hidden group-hover:scale-105 transition-transform duration-300"
+                                    />
                                   </div>
 
-                                  <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-                                    <div className="w-14 h-14 min-[380px]:w-16 min-[380px]:h-16 sm:w-20 sm:h-20 bg-white rounded-xl p-1 flex items-center justify-center overflow-hidden shadow-xs shrink-0">
-                                      <MarketPreviewThumb
-                                        product={leadDeal.product}
-                                        highRes={true}
-                                        className="w-full h-full bg-white rounded-lg relative flex items-center justify-center overflow-hidden group-hover:scale-105 transition-transform duration-300"
-                                      />
+                                  {/* Right info stack: product name + smaller price + market name */}
+                                  <div className="min-w-0 flex-1 py-1 sm:py-2 flex flex-col justify-center gap-1 sm:gap-1.5 md:gap-2">
+                                    <h3
+                                      title={leadDeal.product.productName}
+                                      className="text-[11px] min-[380px]:text-[12px] sm:text-sm md:text-base lg:text-[17px] font-extrabold text-white leading-[1.22] sm:leading-snug line-clamp-2 break-words"
+                                    >
+                                      {leadDeal.product.productName}
+                                    </h3>
+
+                                    <div className="flex items-baseline gap-1.5 sm:gap-2 min-w-0 flex-wrap">
+                                      <span className="text-[14.5px] min-[380px]:text-[15.5px] sm:text-lg md:text-xl lg:text-[22px] font-black text-white tabular-nums leading-none">
+                                        {leadNewPrice} ₼
+                                      </span>
+                                      {leadOldPrice && (
+                                        <span className="text-[10px] sm:text-xs md:text-[13px] font-semibold text-blue-100/70 line-through tabular-nums leading-none">
+                                          {leadOldPrice} ₼
+                                        </span>
+                                      )}
                                     </div>
 
-                                    <div className="min-w-0 flex-1 flex flex-col justify-center gap-1.5">
-                                      <div className="flex items-baseline gap-1.5 min-w-0 flex-wrap">
-                                        <span className="text-[17px] min-[380px]:text-[19px] sm:text-2xl font-black text-white tabular-nums leading-none">
-                                          {leadNewPrice} ₼
-                                        </span>
-                                        {leadOldPrice && (
-                                          <span className="text-[10.5px] sm:text-xs font-semibold text-white/45 line-through tabular-nums leading-none">
-                                            {leadOldPrice} ₼
-                                          </span>
-                                        )}
-                                      </div>
-
-                                      <div className="flex items-center justify-between gap-1.5">
-                                        <div
-                                          title={leadShortMarket}
-                                          className="w-5 h-5 sm:w-6 sm:h-6 rounded-md bg-white flex items-center justify-center overflow-hidden p-0.5 shrink-0"
-                                        >
-                                          {leadDeal.market.logoUrl ? (
-                                            <img
-                                              src={leadDeal.market.logoUrl}
-                                              alt={leadDeal.market.name}
-                                              className="w-full h-full object-contain"
-                                            />
-                                          ) : (
-                                            <span className="text-[9px] font-black text-emerald-700">
-                                              {leadDeal.market.logoPlaceholder}
-                                            </span>
-                                          )}
-                                        </div>
-                                        <button
-                                          type="button"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            toggleFavorite(leadDeal.product, leadDeal.market.id);
-                                          }}
-                                          aria-label={leadFav ? 'Seçilənlərdən çıxar' : 'Seçilənlərə əlavə et'}
-                                          title={leadFav ? 'Seçilənlərdən çıxar' : 'Seçilənlərə əlavə et'}
-                                          className={`w-6 h-6 sm:w-7 sm:h-7 rounded-full flex items-center justify-center transition-all active:scale-90 cursor-pointer shrink-0 shadow-xs ${
-                                            leadFav
-                                              ? 'bg-white text-emerald-700'
-                                              : 'bg-[#c8f135] hover:bg-[#d6fa52] text-[#141715]'
-                                          }`}
-                                        >
-                                          {leadFav ? (
-                                            <Check className="w-3.5 h-3.5 stroke-[2.8]" />
-                                          ) : (
-                                            <Plus className="w-3.5 h-3.5 stroke-[2.8]" />
-                                          )}
-                                        </button>
-                                      </div>
+                                    <div className="flex items-center">
+                                      <span className="inline-flex items-center rounded-md sm:rounded-lg bg-white/95 text-[#1d4ed8] px-1.5 py-0.5 sm:px-2.5 sm:py-1 text-[10px] sm:text-xs font-extrabold leading-none whitespace-nowrap shadow-2xs truncate max-w-full">
+                                        {leadShortMarket}
+                                      </span>
                                     </div>
                                   </div>
                                 </div>
                               );
                             })()}
 
-                            {/* RIGHT HERO: Bu gün bitir / Son gün */}
+                            {/* RIGHT HERO: Bitməsinə az qalıb */}
                             {(() => {
                               const endingModalList = endingSoonHeroData.items.map((item) => ({
                                 product: item.product,
@@ -7500,7 +7825,7 @@ const App: React.FC = () => {
                                 marketId: item.market.id,
                                 catalogEndDate: item.catalogEndDate,
                               }));
-                              const miniThumbs = endingSoonHeroData.items.slice(0, 4);
+                              const miniThumbs = endingSoonHeroData.items.slice(0, 3);
 
                               return (
                                 <div
@@ -7533,51 +7858,51 @@ const App: React.FC = () => {
                                       });
                                     }
                                   }}
-                                  className="h-full bg-gradient-to-br from-[#ff5e3a] to-[#e6331a] hover:from-[#ff6846] hover:to-[#eb3920] rounded-[22px] sm:rounded-[28px] p-2.5 sm:p-4 text-white flex flex-col justify-between shadow-md cursor-pointer transition-all group"
+                                  className="h-full min-h-0 overflow-hidden bg-gradient-to-br from-[#ff5e3a] to-[#e6331a] hover:from-[#ff6846] hover:to-[#eb3920] rounded-[20px] sm:rounded-[26px] p-2 sm:p-3 md:p-3.5 text-white flex flex-col justify-between gap-1.5 sm:gap-2 shadow-md cursor-pointer transition-all group"
                                 >
-                                  <div>
-                                    <div className="flex items-center justify-between gap-1.5">
-                                      <div className="flex items-center gap-1 min-w-0">
-                                        <Flame className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-200 fill-amber-200 shrink-0" />
-                                        <h3 className="text-[12px] sm:text-base font-black tracking-tight truncate leading-tight">
-                                          {endingSoonHeroData.title}
-                                        </h3>
-                                      </div>
-                                      <span className="text-[9.5px] sm:text-[11px] font-extrabold bg-white/20 text-white px-1.5 py-0.5 rounded-full whitespace-nowrap shrink-0">
-                                        {endingSoonHeroData.badgeLabel}
-                                      </span>
-                                    </div>
-                                    <p className="text-[11px] sm:text-xs font-bold text-white/85 mt-0.5 tabular-nums">
-                                      {endingSoonHeroData.totalCount} məhsul
-                                    </p>
+                                  <div className="flex items-center gap-1 min-w-0 px-0.5 shrink-0">
+                                    <Flame className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-200 fill-amber-200 shrink-0" />
+                                    <h3 className="text-[11.5px] sm:text-sm md:text-base font-black tracking-tight truncate leading-tight">
+                                      {endingSoonHeroData.title}
+                                    </h3>
                                   </div>
 
                                   {miniThumbs.length > 0 && (
-                                    <div className="grid grid-cols-4 gap-1 sm:gap-2 mt-2">
-                                      {miniThumbs.map((item, idx) => (
-                                        <button
-                                          key={`ending-thumb-${item.market.id}-${idx}`}
-                                          type="button"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            setViewProduct({
-                                              product: item.product,
-                                              marketName: item.market.name,
-                                              marketId: item.market.id,
-                                              catalogEndDate: item.catalogEndDate,
-                                              productList: endingModalList,
-                                              currentIndex: idx,
-                                            });
-                                          }}
-                                          title={`${item.product.productName} (${item.product.newPrice} ₼)`}
-                                          className="aspect-square w-full bg-white rounded-lg sm:rounded-xl p-0.5 sm:p-1 overflow-hidden shadow-xs hover:scale-105 active:scale-95 transition-transform cursor-pointer"
-                                        >
-                                          <MarketPreviewThumb
-                                            product={item.product}
-                                            className="w-full h-full bg-white rounded-md overflow-hidden relative flex items-center justify-center"
-                                          />
-                                        </button>
-                                      ))}
+                                    <div className="grid grid-cols-3 gap-1 sm:gap-2 md:gap-2.5 flex-1 min-h-0 overflow-hidden">
+                                      {miniThumbs.map((item, idx) => {
+                                        const cleanEndingPrice = String(item.product.newPrice ?? '').replace(/\s*₼/g, '').trim();
+                                        return (
+                                          <button
+                                            key={`ending-thumb-${item.market.id}-${idx}`}
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              setViewProduct({
+                                                product: item.product,
+                                                marketName: item.market.name,
+                                                marketId: item.market.id,
+                                                catalogEndDate: item.catalogEndDate,
+                                                productList: endingModalList,
+                                                currentIndex: idx,
+                                              });
+                                            }}
+                                            title={`${item.product.productName} (${cleanEndingPrice} ₼)`}
+                                            className="h-full min-h-0 w-full bg-white rounded-[12px] sm:rounded-[16px] p-1 sm:p-1.5 flex flex-col items-center gap-0.5 sm:gap-1 overflow-hidden shadow-xs hover:scale-[1.03] active:scale-95 transition-transform cursor-pointer"
+                                          >
+                                            <div className="relative w-full flex-1 min-h-0 rounded-[8px] sm:rounded-[10px] overflow-hidden bg-white">
+                                              <MarketPreviewThumb
+                                                product={item.product}
+                                                className="absolute inset-0 w-full h-full bg-white flex items-center justify-center overflow-hidden"
+                                              />
+                                            </div>
+                                            {cleanEndingPrice && (
+                                              <span className="shrink-0 text-[9.5px] min-[380px]:text-[10.5px] sm:text-xs md:text-[13px] font-black text-[#172e63] tabular-nums leading-none pb-0.5 truncate max-w-full">
+                                                {cleanEndingPrice} ₼
+                                              </span>
+                                            )}
+                                          </button>
+                                        );
+                                      })}
                                     </div>
                                   )}
                                 </div>
@@ -7586,7 +7911,492 @@ const App: React.FC = () => {
                           </div>
                         ) : null}
 
-                        {/* 3. Ad Strip Directly Below Bento Grid (Mockup Style) */}
+                        {/* Total product count above the Markets List */}
+                        <div
+                          className="flex items-center justify-between px-1 pt-0.5 select-none"
+                          style={{ WebkitUserSelect: 'none', WebkitTouchCallout: 'none' }}
+                        >
+                          <div className="flex items-center gap-2">
+                            <span
+                              className="text-sm sm:text-base font-black text-[#172e63] tracking-tight select-none"
+                              style={{ WebkitUserSelect: 'none', WebkitTouchCallout: 'none' }}
+                            >
+                              Marketlər
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setIsMarketOrderModalOpen(true)}
+                              title="Ən yaxın market sırasını düzəlt"
+                              aria-label="Ən yaxın market sırasını düzəlt"
+                              className={`inline-flex items-center justify-center w-7 h-7 rounded-xl border transition-all active:scale-90 cursor-pointer ${
+                                customMarketOrder.length > 0
+                                  ? 'bg-red-100 border-red-400 text-red-700 hover:bg-red-200/70 shadow-2xs'
+                                  : 'bg-white border-gray-200 text-gray-500 hover:text-gray-900 hover:bg-gray-50 shadow-2xs'
+                              }`}
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                          <span
+                            className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-black text-emerald-700 tabular-nums select-none"
+                            style={{ WebkitUserSelect: 'none', WebkitTouchCallout: 'none' }}
+                          >
+                            Cəmi {displayedHomeProductsCount} məhsul
+                          </span>
+                        </div>
+
+                        {/* Redesigned Markets List - Clean white rounded cards matching Bento + Royal Blue/Red theme */}
+                        <div
+                          className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-3.5 items-stretch select-none"
+                          style={{ WebkitUserSelect: 'none', WebkitTouchCallout: 'none' }}
+                        >
+                          {(() => {
+                            const marketEntries = sortedMarkets.map((market, marketIdx) => {
+                              const previewCatalog = market.catalogs && market.catalogs.length > 0 ? market.catalogs[0] : null;
+                              const catEndDate = previewCatalog?.endDate;
+                              const allMarketProducts = (market.catalogs && market.catalogs.length > 0)
+                                ? market.catalogs.flatMap(c => c.products || [])
+                                : (market.products || []);
+                              const previewProducts = previewCatalog ? (previewCatalog.products || []) : allMarketProducts;
+                              const sourceForCategories = previewProducts.length > 0 ? previewProducts : allMarketProducts;
+                              const catalogProductsCount = previewProducts.length;
+                              const isMarketExpired = isMarketFullyExpired(market);
+                              const activeProductsCount = isMarketExpired
+                                ? 0
+                                : previewProducts.reduce((acc, p) => {
+                                    const cd = calculateDaysLeft(extractProductEndDate(p, catEndDate));
+                                    return cd && cd.daysLeft < 0 ? acc : acc + 1;
+                                  }, 0);
+                              const isMarketGrayed =
+                                isMarketExpired ||
+                                (catalogProductsCount === 0 && (hasCloudMarketsArrived || totalHomeProductsCount > 0));
+
+                              // Match exact category rotation used inside the market's product list (orderedNormalCategoryGroups)
+                              const catOrderMap = new Map<string, DiscountProduct[]>();
+                              sourceForCategories.forEach(p => {
+                                const cat = (p?.category || 'Digər').trim() || 'Digər';
+                                if (!catOrderMap.has(cat)) catOrderMap.set(cat, []);
+                                catOrderMap.get(cat)!.push(p);
+                              });
+                              const categoryGroups = Array.from(catOrderMap.entries()).map(([name, prods]) => {
+                                const sortedProds = sortProductsNewestFirstWithExpiredLast(prods, catEndDate);
+                                const hasActive = sortedProds.some(p => getProductExpirySortWeight(p, catEndDate) === 0);
+                                return { name, products: sortedProds, hasActive };
+                              });
+                              const activeCategoryGroups = categoryGroups.filter(g => g.hasActive);
+                              const expiredCategoryGroups = categoryGroups.filter(g => !g.hasActive);
+                              const rotatedActiveGroups = activeCategoryGroups.length > 1
+                                ? [
+                                    ...activeCategoryGroups.slice(PAGE_VISIT_SEQ % activeCategoryGroups.length),
+                                    ...activeCategoryGroups.slice(0, PAGE_VISIT_SEQ % activeCategoryGroups.length),
+                                  ]
+                                : activeCategoryGroups;
+                              const orderedPreviewGroups = [...rotatedActiveGroups, ...expiredCategoryGroups];
+
+                              const previewThumbProducts: DiscountProduct[] = [];
+                              const pickedPreviewKeys = new Set<string>();
+                              for (const group of orderedPreviewGroups) {
+                                if (previewThumbProducts.length >= 3) break;
+                                const validInGroup = group.products.filter(
+                                  p => p && p.productName && p.newPrice !== '---'
+                                );
+                                const activeInGroup = validInGroup.filter(
+                                  p => getProductExpirySortWeight(p, catEndDate) === 0
+                                );
+                                const groupPool = activeInGroup.length > 0 ? activeInGroup : validInGroup;
+                                const withExplicitImg = groupPool.filter(p => Boolean(getExplicitProductImageUrl(p)));
+                                const withoutExplicitImg = groupPool.filter(p => !getExplicitProductImageUrl(p));
+                                for (const cand of [...withExplicitImg, ...withoutExplicitImg]) {
+                                  if (previewThumbProducts.length >= 3) break;
+                                  const key = `${cand.productName}__${cand.newPrice}`;
+                                  if (pickedPreviewKeys.has(key)) continue;
+                                  pickedPreviewKeys.add(key);
+                                  previewThumbProducts.push(cand);
+                                }
+                              }
+                              const isEmptyMarketCard =
+                                previewThumbProducts.length === 0 && !(isCloudConnected && !hasCloudMarketsArrived);
+
+                              return {
+                                market,
+                                marketIdx,
+                                catEndDate,
+                                activeProductsCount,
+                                isMarketGrayed,
+                                previewThumbProducts,
+                                isEmptyMarketCard,
+                                shortMarketName: getShortMarketLabel(market.name),
+                              };
+                            });
+
+                            const fullMarketEntries = marketEntries.filter(e => !e.isEmptyMarketCard);
+                            const emptyMarketEntries = marketEntries.filter(e => e.isEmptyMarketCard);
+
+                            return (
+                              <>
+                                {fullMarketEntries.map(({ market, marketIdx, catEndDate, activeProductsCount, isMarketGrayed, previewThumbProducts }) => (
+                                  <div
+                                    key={market.id}
+                                    onClick={() => handleSelectMarket(market.id)}
+                                    role="button"
+                                    tabIndex={0}
+                                    aria-label={market.name}
+                                    title={`${market.name} — Hamısına bax`}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter' || e.key === ' ') {
+                                        e.preventDefault();
+                                        handleSelectMarket(market.id);
+                                      }
+                                    }}
+                                    style={{ WebkitUserSelect: 'none', WebkitTouchCallout: 'none' }}
+                                    className="relative flex flex-col w-full cursor-pointer group select-none"
+                                  >
+                                    {/* Top-left protruding white market name tab matching card */}
+                                    <div className="flex items-end relative z-10 -mb-px pointer-events-none">
+                                      <span
+                                        className={`inline-flex items-center px-3.5 sm:px-4 py-1.5 sm:py-2 rounded-tl-[14px] rounded-tr-[14px] border border-b-0 text-[13.5px] sm:text-[15px] lg:text-[16px] font-black tracking-tight leading-none max-w-[85%] truncate transition-colors ${
+                                          isMarketGrayed
+                                            ? 'bg-gray-100 border-gray-300 text-gray-500'
+                                            : 'bg-white border-black text-black'
+                                        }`}
+                                      >
+                                        {market.name}
+                                      </span>
+                                    </div>
+
+                                    {/* Unified seamless card body + right-side smooth white-to-blue arrow strip */}
+                                    <div
+                                      className={`relative flex items-stretch flex-1 w-full min-w-0 bg-white group-hover:bg-[#fcfdfc] group-active:scale-[0.995] border rounded-[22px] rounded-tl-none overflow-hidden shadow-2xs group-hover:shadow-md transition-all ${
+                                        isMarketGrayed ? 'border-gray-300' : 'border-black'
+                                      }`}
+                                    >
+                                      <div className="relative flex-1 min-w-0 p-2 sm:p-2.5 lg:p-3 pr-1 sm:pr-1.5 grid grid-cols-3 gap-1.5 sm:gap-2 lg:gap-2.5 items-stretch">
+                                        {isAdmin && (
+                                          <button
+                                            type="button"
+                                            onClick={(e) => { e.stopPropagation(); setMarketToEdit(market); }}
+                                            className="absolute top-1.5 right-1.5 z-20 p-1 bg-gray-100/95 text-gray-500 rounded-lg hover:bg-gray-200 hover:text-gray-900 shadow-2xs transition-all cursor-pointer"
+                                            title="Marketi Düzəlt"
+                                          >
+                                            <Edit className="w-3 h-3" />
+                                          </button>
+                                        )}
+
+                                        {/* 3 Detailed Product Previews matching Product List cards */}
+                                        {previewThumbProducts.length > 0 ? (
+                                          Array.from({ length: 3 }).map((_, slotIdx) => {
+                                            const thumbProd = previewThumbProducts[slotIdx];
+                                            if (!thumbProd) {
+                                              return <div key={`${market.id}-empty-slot-${slotIdx}`} aria-hidden="true" />;
+                                            }
+                                            const { cleanName, quantity: quantityBadge } = extractQuantityAndCleanName(thumbProd.productName || '');
+                                            const displayTitle = quantityBadge ? cleanName : (thumbProd.productName || '');
+                                            const cleanPrice = String(thumbProd.newPrice ?? '').replace(/\s*₼/g, '').trim();
+                                            const rawOldPrice = thumbProd.oldPrice && thumbProd.oldPrice !== '---'
+                                              ? String(thumbProd.oldPrice).replace(/\s*₼/g, '').trim()
+                                              : '';
+                                            const newPriceNum = parsePriceNumber(cleanPrice);
+                                            const oldPriceNum = parsePriceNumber(rawOldPrice);
+                                            const showOldPrice = Boolean(
+                                              rawOldPrice &&
+                                              rawOldPrice !== cleanPrice &&
+                                              Number.isFinite(oldPriceNum) &&
+                                              (!Number.isFinite(newPriceNum) || oldPriceNum > newPriceNum)
+                                            );
+                                            const discountBadgeText = formatDiscountBadge(thumbProd);
+                                            const rawEndDate = extractProductEndDate(thumbProd, catEndDate);
+                                            const countdownInfo = calculateDaysLeft(rawEndDate);
+                                            const isThumbUpcoming = Boolean((thumbProd as any)._isUpcoming);
+                                            const isThumbExpired = Boolean(!isThumbUpcoming && countdownInfo && countdownInfo.daysLeft < 0);
+                                            const isDimmed = isMarketGrayed || isThumbExpired;
+                                            return (
+                                              <div
+                                                key={`${market.id}-thumb-${slotIdx}-${thumbProd.productName}`}
+                                                className="bg-[#f6f8f7] rounded-xl p-1 sm:p-1.5 flex flex-col h-full overflow-hidden min-w-0"
+                                              >
+                                                <div className="relative aspect-square w-full rounded-lg bg-white overflow-hidden shrink-0">
+                                                  {(discountBadgeText || (isThumbUpcoming && !isThumbExpired)) && (
+                                                    <div className="absolute top-1 left-1 z-10 flex flex-col items-start gap-0.5 pointer-events-none">
+                                                      {discountBadgeText && (
+                                                        <span
+                                                          className={`inline-flex items-center justify-center rounded-full px-1.5 py-[2px] text-[8.5px] min-[390px]:text-[9.5px] sm:text-[10.5px] font-extrabold leading-none tracking-tight tabular-nums shadow-2xs whitespace-nowrap ${
+                                                            isDimmed ? 'bg-gray-400 text-white' : 'bg-red-500 text-white'
+                                                          }`}
+                                                        >
+                                                          {discountBadgeText}
+                                                        </span>
+                                                      )}
+                                                      {isThumbUpcoming && !isThumbExpired && (
+                                                        <span className="inline-flex items-center rounded-full bg-emerald-600 text-white px-1.5 py-[2px] text-[8px] sm:text-[9.5px] font-extrabold leading-none shadow-2xs whitespace-nowrap">
+                                                          Sabah
+                                                        </span>
+                                                      )}
+                                                    </div>
+                                                  )}
+
+                                                  <MarketPreviewThumb
+                                                    product={thumbProd}
+                                                    dimmed={isDimmed}
+                                                    deferLoad={marketIdx >= 4}
+                                                    className="w-full h-full bg-white overflow-hidden relative flex items-center justify-center"
+                                                  />
+
+                                                  {!isThumbUpcoming && countdownInfo && countdownInfo.daysLeft >= 0 && (
+                                                    <div
+                                                      className="absolute bottom-1 left-1 z-10 pointer-events-none max-w-[calc(100%-0.5rem)]"
+                                                      title={`Bitmə tarixi: ${countdownInfo.formattedDate}`}
+                                                    >
+                                                      <span
+                                                        className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-[1.5px] text-[8.5px] min-[390px]:text-[9px] sm:text-[10px] font-extrabold leading-snug tracking-tight shadow-2xs whitespace-nowrap ${
+                                                          countdownInfo.daysLeft <= 1
+                                                            ? 'bg-red-500 text-white'
+                                                            : 'bg-amber-400 text-gray-950'
+                                                        }`}
+                                                      >
+                                                        <Clock className="w-2.5 h-2.5 shrink-0" strokeWidth={2.5} />
+                                                        <span className="truncate leading-snug">
+                                                          <span className="sm:hidden">{countdownInfo.daysLeft <= 1 ? 'Son' : countdownInfo.daysLeft}</span>
+                                                          <span className="hidden sm:inline">{countdownInfo.daysLeft <= 1 ? 'Son gün' : `${countdownInfo.daysLeft} gün`}</span>
+                                                        </span>
+                                                      </span>
+                                                    </div>
+                                                  )}
+                                                </div>
+
+                                                {/* Details matching ProductCard */}
+                                                <div className="pt-1.5 px-0.5 pb-0.5 flex-1 flex flex-col justify-between min-w-0">
+                                                  <div className="min-w-0">
+                                                    <h4
+                                                      className={`font-bold tracking-tight leading-[1.22] text-[10.5px] min-[380px]:text-[11px] min-[410px]:text-[11.5px] sm:text-[12.5px] lg:text-[13px] line-clamp-2 min-h-[2.44em] break-words ${
+                                                        isDimmed ? 'text-gray-400' : 'text-[#172e63]'
+                                                      }`}
+                                                      title={thumbProd.productName}
+                                                    >
+                                                      {displayTitle}
+                                                    </h4>
+                                                    <div className="mt-0.5 leading-none flex items-center min-w-0">
+                                                      {quantityBadge ? (
+                                                        <span
+                                                          className="text-[9.5px] min-[390px]:text-[10px] sm:text-[11px] font-medium text-gray-400 tracking-tight leading-tight truncate"
+                                                          title={`Miqdar / Çəki: ${quantityBadge}`}
+                                                        >
+                                                          {quantityBadge}
+                                                        </span>
+                                                      ) : (
+                                                        <span
+                                                          aria-hidden="true"
+                                                          className="text-[9.5px] min-[390px]:text-[10px] sm:text-[11px] leading-tight opacity-0 select-none pointer-events-none"
+                                                        >
+                                                          &nbsp;
+                                                        </span>
+                                                      )}
+                                                    </div>
+                                                  </div>
+
+                                                  {cleanPrice && (
+                                                    <div className="mt-1 flex flex-nowrap items-baseline gap-x-1 overflow-hidden min-w-0">
+                                                      <span
+                                                        className={`text-[12px] min-[380px]:text-[12.5px] min-[410px]:text-[13.5px] sm:text-[14.5px] lg:text-[15px] font-extrabold tracking-tight tabular-nums leading-none shrink-0 whitespace-nowrap ${
+                                                          isDimmed ? 'text-gray-400' : 'text-[#172e63]'
+                                                        }`}
+                                                      >
+                                                        {cleanPrice} <span className="text-[0.84em] font-bold">₼</span>
+                                                      </span>
+                                                      {showOldPrice && (
+                                                        <span
+                                                          className={`text-[9px] min-[390px]:text-[9.5px] sm:text-[10.5px] lg:text-[11px] font-medium tracking-tight tabular-nums line-through leading-none truncate whitespace-nowrap ${
+                                                            isDimmed ? 'text-gray-300' : 'text-gray-400'
+                                                          }`}
+                                                        >
+                                                          {rawOldPrice}
+                                                          <span className="hidden sm:inline"> ₼</span>
+                                                        </span>
+                                                      )}
+                                                    </div>
+                                                  )}
+                                                </div>
+                                              </div>
+                                            );
+                                          })
+                                        ) : (
+                                          Array.from({ length: 3 }).map((_, slotIdx) => (
+                                            <div key={`slot-${market.id}-${slotIdx}`} className="aspect-square w-full rounded-xl bg-slate-100 animate-pulse" aria-hidden="true" />
+                                          ))
+                                        )}
+                                      </div>
+
+                                      {/* Right-side full-height white arrow & product count strip */}
+                                      <div
+                                        aria-hidden="true"
+                                        className={`flex flex-col items-center justify-center gap-0.5 self-stretch w-8 sm:w-9 shrink-0 pointer-events-none transition-colors ${
+                                          isMarketGrayed
+                                            ? 'text-gray-400'
+                                            : 'text-black'
+                                        }`}
+                                      >
+                                        <ArrowRight className="w-5 h-5 transition-transform group-hover:translate-x-0.5" strokeWidth={3} />
+                                        <span className="text-[11px] sm:text-xs font-black tabular-nums leading-none tracking-tight">
+                                          {activeProductsCount}
+                                        </span>
+                                      </div>
+                                    </div>
+                                  </div>
+                                ))}
+
+                                {isCloudConnected && !hasCloudMarketsArrived && sortedMarkets.length < 6 &&
+                                  Array.from({ length: 6 - sortedMarkets.length }).map((_, skIdx) => (
+                                    <div
+                                      key={`market-skeleton-card-${skIdx}`}
+                                      aria-hidden="true"
+                                      className="relative flex flex-col w-full select-none"
+                                    >
+                                      <div className="flex items-end -mb-px">
+                                        <div className="h-[26px] sm:h-[30px] w-28 sm:w-32 rounded-tl-[14px] rounded-tr-[14px] bg-white border border-b-0 border-gray-200/90" />
+                                      </div>
+                                      <div className="relative flex items-stretch flex-1 w-full min-w-0 bg-white border border-gray-200/90 rounded-[22px] rounded-tl-none overflow-hidden shadow-2xs">
+                                        <div className="relative flex-1 min-w-0 p-2 sm:p-2.5 lg:p-3 pr-1 sm:pr-1.5 grid grid-cols-3 gap-1.5 sm:gap-2 lg:gap-2.5 items-stretch">
+                                          {Array.from({ length: 3 }).map((__, thumbIdx) => (
+                                            <div key={`msk-thumb-${skIdx}-${thumbIdx}`} className="bg-[#f6f8f7] rounded-xl p-1 sm:p-1.5 flex flex-col gap-1.5">
+                                              <div className="aspect-square w-full rounded-lg bg-slate-200/70 animate-pulse" />
+                                              <div className="h-3 w-full rounded bg-slate-200/70 animate-pulse" />
+                                              <div className="h-2.5 w-2/3 rounded bg-slate-200/60 animate-pulse" />
+                                              <div className="h-3.5 w-1/2 rounded bg-slate-200/80 animate-pulse mt-0.5" />
+                                            </div>
+                                          ))}
+                                        </div>
+                                        <div className="w-8 sm:w-9 self-stretch shrink-0 flex flex-col items-center justify-center gap-1">
+                                          <div className="w-4 h-3.5 rounded bg-slate-200/80 animate-pulse" />
+                                          <div className="w-5 h-2.5 rounded bg-slate-200/70 animate-pulse" />
+                                        </div>
+                                      </div>
+                                    </div>
+                                  ))}
+
+                                {emptyMarketEntries.length > 0 && (
+                                  <div className="md:col-span-2 flex flex-wrap items-stretch gap-2 sm:gap-2.5">
+                                    {emptyMarketEntries.map(({ market, shortMarketName }) => (
+                                      <div
+                                        key={market.id}
+                                        onClick={() => handleSelectMarket(market.id)}
+                                        role="button"
+                                        tabIndex={0}
+                                        aria-label={market.name}
+                                        title={market.name}
+                                        onKeyDown={(e) => {
+                                          if (e.key === 'Enter' || e.key === ' ') {
+                                            e.preventDefault();
+                                            handleSelectMarket(market.id);
+                                          }
+                                        }}
+                                        style={{ WebkitUserSelect: 'none', WebkitTouchCallout: 'none' }}
+                                        className="relative flex-1 min-w-[140px] bg-white hover:bg-gray-50 active:scale-[0.985] border border-gray-200/90 rounded-[20px] p-1.5 sm:p-2 shadow-2xs transition-all cursor-pointer group select-none"
+                                      >
+                                        {isAdmin && (
+                                          <button
+                                            type="button"
+                                            onClick={(e) => { e.stopPropagation(); setMarketToEdit(market); }}
+                                            className="absolute top-1.5 right-1.5 z-20 p-1 bg-white/95 text-gray-500 rounded-lg hover:bg-gray-200 hover:text-gray-900 shadow-2xs transition-all cursor-pointer"
+                                            title="Marketi Düzəlt"
+                                          >
+                                            <Edit className="w-3 h-3" />
+                                          </button>
+                                        )}
+                                        <div className="h-full w-full rounded-xl bg-gray-100 group-hover:bg-gray-200/75 text-gray-500 px-2.5 py-2.5 sm:py-3 flex flex-col items-center justify-center gap-1 text-center transition-colors">
+                                          <span className="text-xs sm:text-[13px] font-black tracking-tight leading-tight text-gray-500 max-w-full break-words">
+                                            {shortMarketName}
+                                          </span>
+                                          <span className="inline-flex items-center justify-center rounded-lg bg-gray-200/85 px-2 py-0.5 text-[10px] sm:text-[11px] font-bold leading-snug text-gray-500 whitespace-nowrap">
+                                            Hamısına bax
+                                          </span>
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </>
+                            );
+                          })()}
+
+                          {/* Unified "Sabah başlayan" card cohesive with dark/lime theme */}
+                          {upcomingMarketGroups.length > 0 && (
+                            <div
+                              onClick={() => {
+                                captureHomeScrollBeforeLeave();
+                                setActiveUpcomingMarketId(upcomingMarketGroups[0]?.market.id ?? null);
+                                setShowFavorites(false);
+                                setActiveMarketId(null);
+                                setShowUpcomingView(true);
+                                window.scrollTo({ top: 0, behavior: 'auto' });
+                              }}
+                              role="button"
+                              tabIndex={0}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  captureHomeScrollBeforeLeave();
+                                  setActiveUpcomingMarketId(upcomingMarketGroups[0]?.market.id ?? null);
+                                  setShowFavorites(false);
+                                  setActiveMarketId(null);
+                                  setShowUpcomingView(true);
+                                  window.scrollTo({ top: 0, behavior: 'auto' });
+                                }
+                              }}
+                              style={{ WebkitUserSelect: 'none', WebkitTouchCallout: 'none' }}
+                              className="relative w-full md:col-span-2 bg-gradient-to-r from-[#1e3a8a] to-[#1d4ed8] hover:from-[#1d4ed8] hover:to-[#2563eb] active:scale-[0.995] border border-blue-400/25 rounded-[22px] p-3 sm:p-3.5 text-white shadow-md transition-all flex items-center justify-between gap-2.5 cursor-pointer group select-none"
+                            >
+                              <div className="flex items-center gap-2.5 shrink-0">
+                                <div className="w-10 h-10 rounded-[14px] bg-[#ef4444] flex items-center justify-center shrink-0 text-white group-hover:scale-105 transition-transform">
+                                  <Clock className="w-5 h-5 stroke-[2.3]" />
+                                </div>
+                                <h3
+                                  style={{ WebkitUserSelect: 'none', WebkitTouchCallout: 'none' }}
+                                  className="flex flex-col leading-[1.08] text-sm sm:text-base font-black tracking-tight text-white select-none"
+                                >
+                                  <span>Sabah</span>
+                                  <span className="text-[#fca5a5]">başlayan</span>
+                                </h3>
+                              </div>
+
+                              <div className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto scrollbar-hide select-none">
+                                {upcomingMarketGroups.map(({ market: upMarket, products: upProducts }) => (
+                                  <div
+                                    key={`upcoming-badge-${upMarket.id}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      captureHomeScrollBeforeLeave();
+                                      setActiveUpcomingMarketId(upMarket.id);
+                                      setShowFavorites(false);
+                                      setActiveMarketId(null);
+                                      setShowUpcomingView(true);
+                                      window.scrollTo({ top: 0, behavior: 'auto' });
+                                    }}
+                                    className="inline-flex items-center gap-1 bg-[#1e40af]/80 hover:bg-[#2563eb] border border-white/10 rounded-xl px-1.5 py-1 transition-colors shrink-0"
+                                    title={`${upMarket.name}: ${upProducts.length} məhsul`}
+                                  >
+                                    <div className="w-5 h-5 sm:w-6 sm:h-6 rounded-md bg-white flex items-center justify-center overflow-hidden shrink-0">
+                                      {upMarket.logoUrl ? (
+                                        <img src={upMarket.logoUrl} alt={upMarket.name} className="w-full h-full object-contain p-0.5" />
+                                      ) : (
+                                        <span className="text-emerald-700 font-black text-[10px] sm:text-xs">
+                                          {upMarket.logoPlaceholder}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <span className="text-xs sm:text-sm font-black text-[#fecaca] tabular-nums leading-none pr-0.5">
+                                      {upProducts.length}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+
+                              <span className="w-8 h-8 rounded-full bg-[#ef4444] group-hover:bg-[#f87171] text-white flex items-center justify-center transition-all group-hover:translate-x-0.5 shrink-0">
+                                <ChevronRight className="w-4 h-4 stroke-[2.5]" />
+                              </span>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Ad Strip Below the Markets List */}
                         {(() => {
                           const activeHorizontalAds = featuredAds.filter(
                             (a) => a.isVisible && ((a.htmlContent || '').trim() || (a.imageUrl || '').trim() || (a.title || '').trim())
@@ -7595,7 +8405,7 @@ const App: React.FC = () => {
 
                           if (isWaitingCloudAd) {
                             return (
-                              <div className="h-[68px] sm:h-[76px] rounded-2xl bg-sky-100/75 border border-sky-200/70 animate-pulse" aria-hidden="true" />
+                              <div className="h-[76px] sm:h-[118px] md:h-[144px] lg:h-[180px] rounded-2xl bg-sky-100/75 border border-sky-200/70 animate-pulse" aria-hidden="true" />
                             );
                           }
 
@@ -7656,15 +8466,19 @@ const App: React.FC = () => {
                                   }
                                 }
 
+                                const bannerHeightClass = activeHorizontalAds.length > 1
+                                  ? 'h-[76px] sm:h-[104px] md:h-[96px] lg:h-[116px]'
+                                  : 'h-[76px] sm:h-[118px] md:h-[144px] lg:h-[180px]';
+
                                 const innerContent = showAdHtml ? (
-                                  <div className="relative w-full h-[76px] sm:h-[88px] rounded-2xl overflow-hidden bg-white border border-gray-200/90 shadow-2xs">
+                                  <div className={`relative w-full ${bannerHeightClass} rounded-2xl overflow-hidden bg-white border border-gray-200/90 shadow-2xs`}>
                                     <HtmlAdFrame html={adHtml} title={adTitle || 'Reklam'} interactive={false} />
                                     <span className="absolute top-1.5 right-1.5 z-20 text-[10px] font-bold text-gray-600 bg-white/90 px-2 py-0.5 rounded-md shadow-2xs border border-gray-200/80">
                                       Reklam
                                     </span>
                                   </div>
                                 ) : showAdImageOnly ? (
-                                  <div className="relative w-full h-[76px] sm:h-[92px] rounded-2xl overflow-hidden bg-white border border-gray-200/90 shadow-2xs">
+                                  <div className={`relative w-full ${bannerHeightClass} rounded-2xl overflow-hidden bg-white border border-gray-200/90 shadow-2xs`}>
                                     <FeaturedAdImage
                                       src={adImg}
                                       alt="Reklam"
@@ -7676,7 +8490,7 @@ const App: React.FC = () => {
                                     </span>
                                   </div>
                                 ) : showAdComposite ? (
-                                  <div className="relative w-full bg-white rounded-2xl border border-gray-200/90 px-3 py-2.5 sm:px-3.5 sm:py-3 shadow-2xs flex items-center justify-between gap-2.5 sm:gap-3">
+                                  <div className="relative w-full bg-white rounded-2xl border border-gray-200/90 px-3 py-2.5 sm:px-5 sm:py-3.5 shadow-2xs flex items-center justify-between gap-2.5 sm:gap-3.5">
                                     <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
                                       {adImg && !isImgErrored ? (
                                         <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl overflow-hidden bg-gray-50 border border-gray-100 shrink-0">
@@ -7752,316 +8566,9 @@ const App: React.FC = () => {
                           );
                         })()}
 
-                        {/* Quick-Search Row (Search History preserved intact) */}
-                        <div className="flex items-center gap-2 px-0.5">
-                          <button
-                            type="button"
-                            onClick={() => setOpenSearchTrigger(prev => prev + 1)}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white hover:bg-gray-100 border border-gray-200/90 text-gray-900 text-xs sm:text-[13px] font-extrabold shadow-2xs active:scale-95 transition-all cursor-pointer shrink-0"
-                            title="Məhsul axtar"
-                            aria-label="Məhsul axtar"
-                          >
-                            <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.5] shrink-0" />
-                            <span className="leading-none whitespace-nowrap">Axtar</span>
-                          </button>
-                          <div className="flex-1 min-w-0 flex items-center gap-1.5 sm:gap-2 overflow-x-auto scrollbar-hide touch-pan-x py-0.5">
-                            {recentSearches.map((term, idx) => {
-                              const tagColor = CATEGORY_TAG_COLORS[idx % CATEGORY_TAG_COLORS.length] || CATEGORY_TAG_COLORS[0];
-                              const displayLabel = formatSearchChipLabel(term);
-                              return (
-                                <div
-                                  key={`${term}-${idx}`}
-                                  className={`inline-flex items-center rounded-lg border text-xs sm:text-[13px] font-bold transition-all select-none shadow-2xs shrink-0 ${tagColor.chip}`}
-                                >
-                                  <button
-                                    type="button"
-                                    onClick={() => handleQuickSearch(term)}
-                                    title={term}
-                                    className="inline-flex items-center gap-1.5 pl-2.5 pr-1 py-1.5 cursor-pointer active:scale-95"
-                                  >
-                                    <Clock className="w-3.5 h-3.5 shrink-0 opacity-80" />
-                                    <span className="leading-none whitespace-nowrap">{displayLabel}</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      removeRecentSearch(term);
-                                    }}
-                                    title={`"${term}" axtarışını sil`}
-                                    aria-label={`"${term}" axtarışını sil`}
-                                    className="inline-flex items-center justify-center w-5 h-5 mr-1 rounded-md opacity-70 hover:opacity-100 hover:bg-black/10 active:scale-90 transition-all cursor-pointer shrink-0"
-                                  >
-                                    <X className="w-3 h-3 stroke-[2.5]" />
-                                  </button>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-
-                        {/* Total product count above the Markets List */}
-                        <div
-                          className="flex items-center justify-between px-1 pt-0.5 select-none"
-                          style={{ WebkitUserSelect: 'none', WebkitTouchCallout: 'none' }}
-                        >
-                          <div className="flex items-center gap-2">
-                            <span
-                              className="text-sm sm:text-base font-black text-[#141715] tracking-tight select-none"
-                              style={{ WebkitUserSelect: 'none', WebkitTouchCallout: 'none' }}
-                            >
-                              Marketlər
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => setIsMarketOrderModalOpen(true)}
-                              title="Ən yaxın market sırasını düzəlt"
-                              aria-label="Ən yaxın market sırasını düzəlt"
-                              className={`inline-flex items-center justify-center w-7 h-7 rounded-xl border transition-all active:scale-90 cursor-pointer ${
-                                customMarketOrder.length > 0
-                                  ? 'bg-[#c8f135]/40 border-[#9ec616] text-[#141715] hover:bg-[#c8f135]/60 shadow-2xs'
-                                  : 'bg-white border-gray-200 text-gray-500 hover:text-gray-900 hover:bg-gray-50 shadow-2xs'
-                              }`}
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                          <span
-                            className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-black text-emerald-700 tabular-nums select-none"
-                            style={{ WebkitUserSelect: 'none', WebkitTouchCallout: 'none' }}
-                          >
-                            Cəmi {displayedHomeProductsCount} məhsul
-                          </span>
-                        </div>
-
-                        {/* Redesigned Markets List - Clean white rounded cards matching Bento + Dark/Lime theme */}
-                        <div
-                          className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-3.5 items-start select-none"
-                          style={{ WebkitUserSelect: 'none', WebkitTouchCallout: 'none' }}
-                        >
-                          {sortedMarkets.map((market, marketIdx) => {
-                            const previewCatalog = market.catalogs && market.catalogs.length > 0 ? market.catalogs[0] : null;
-                            const allMarketProducts = (market.catalogs && market.catalogs.length > 0)
-                              ? market.catalogs.flatMap(c => c.products || [])
-                              : (market.products || []);
-                            const previewProducts = previewCatalog ? (previewCatalog.products || []) : allMarketProducts;
-                            const catalogProductsCount = previewProducts.length;
-                            const isMarketExpired = isMarketFullyExpired(market);
-                            const isMarketGrayed =
-                              isMarketExpired ||
-                              (catalogProductsCount === 0 && (hasCloudMarketsArrived || totalHomeProductsCount > 0));
-
-                            const validPreviewCandidates = (previewProducts.length > 0 ? previewProducts : allMarketProducts)
-                              .filter(p => p && p.productName && p.newPrice !== '---');
-                            const activePreviewCandidates = validPreviewCandidates.filter(p => {
-                              const cd = calculateDaysLeft(extractProductEndDate(p, previewCatalog?.endDate));
-                              return !cd || cd.daysLeft >= 0;
-                            });
-                            const poolForThumbs = activePreviewCandidates.length > 0 ? activePreviewCandidates : validPreviewCandidates;
-                            const withExplicitImg = poolForThumbs.filter(p => Boolean(getExplicitProductImageUrl(p)));
-                            const withoutExplicitImg = poolForThumbs.filter(p => !getExplicitProductImageUrl(p));
-                            const previewThumbProducts = [...withExplicitImg, ...withoutExplicitImg].slice(0, 3);
-
-                            return (
-                              <div
-                                key={market.id}
-                                onClick={() => handleSelectMarket(market.id)}
-                                role="button"
-                                tabIndex={0}
-                                aria-label={market.name}
-                                title={market.name}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter' || e.key === ' ') {
-                                    e.preventDefault();
-                                    handleSelectMarket(market.id);
-                                  }
-                                }}
-                                style={{ WebkitUserSelect: 'none', WebkitTouchCallout: 'none' }}
-                                className="relative w-full bg-white hover:bg-[#fcfdfc] active:scale-[0.995] border border-gray-200/90 hover:border-[#141715]/30 rounded-[22px] p-2 sm:p-2.5 shadow-2xs hover:shadow-md transition-all grid grid-cols-5 gap-1.5 sm:gap-2 items-center cursor-pointer group select-none"
-                              >
-                                {isAdmin && (
-                                  <button
-                                    type="button"
-                                    onClick={(e) => { e.stopPropagation(); setMarketToEdit(market); }}
-                                    className="absolute top-1.5 right-1.5 z-20 p-1 bg-gray-100/95 text-gray-500 rounded-lg hover:bg-gray-200 hover:text-gray-900 shadow-2xs transition-all cursor-pointer"
-                                    title="Marketi Düzəlt"
-                                  >
-                                    <Edit className="w-3 h-3" />
-                                  </button>
-                                )}
-
-                                {/* Column 1: Market Logo */}
-                                <div className="aspect-square w-full rounded-xl bg-[#f6f8f7] border border-gray-200/75 flex items-center justify-center overflow-hidden p-1.5 sm:p-2 group-hover:scale-[1.03] transition-transform">
-                                  {market.logoUrl ? (
-                                    <img src={market.logoUrl} alt={market.name} className={`w-full h-full object-contain ${isMarketGrayed ? 'grayscale-[55%] opacity-85' : ''}`} />
-                                  ) : (
-                                    <span className={`${isMarketGrayed ? 'text-gray-400' : `text-${market.themeColor || 'green'}-700`} font-black text-base sm:text-lg`}>
-                                      {market.logoPlaceholder}
-                                    </span>
-                                  )}
-                                </div>
-
-                                {/* Columns 2, 3, 4: 3 Product Previews */}
-                                {previewThumbProducts.length > 0 ? (
-                                  Array.from({ length: 3 }).map((_, slotIdx) => {
-                                    const thumbProd = previewThumbProducts[slotIdx];
-                                    if (!thumbProd) {
-                                      return <div key={`${market.id}-empty-slot-${slotIdx}`} aria-hidden="true" />;
-                                    }
-                                    const cleanPrice = String(thumbProd.newPrice ?? '').replace(/\s*₼/g, '').trim();
-                                    return (
-                                      <div
-                                        key={`${market.id}-thumb-${slotIdx}-${thumbProd.productName}`}
-                                        className="bg-[#f6f8f7] rounded-xl p-1 flex flex-col items-center gap-0.5 overflow-hidden"
-                                      >
-                                        <MarketPreviewThumb
-                                          product={thumbProd}
-                                          dimmed={isMarketGrayed}
-                                          deferLoad={marketIdx >= 4}
-                                          className="aspect-square w-full rounded-lg bg-white overflow-hidden relative flex items-center justify-center"
-                                        />
-                                        {cleanPrice && (
-                                          <span className={`text-[10px] sm:text-[11px] font-extrabold tabular-nums leading-tight truncate max-w-full ${isMarketGrayed ? 'text-gray-400' : 'text-[#141715]'}`}>
-                                            {cleanPrice} ₼
-                                          </span>
-                                        )}
-                                      </div>
-                                    );
-                                  })
-                                ) : (isCloudConnected && !hasCloudMarketsArrived) ? (
-                                  Array.from({ length: 3 }).map((_, slotIdx) => (
-                                    <div key={`slot-${market.id}-${slotIdx}`} className="aspect-square w-full rounded-xl bg-slate-100 animate-pulse" aria-hidden="true" />
-                                  ))
-                                ) : (
-                                  Array.from({ length: 3 }).map((_, slotIdx) => (
-                                    <div key={`blank-${market.id}-${slotIdx}`} aria-hidden="true" />
-                                  ))
-                                )}
-
-                                {/* Column 5: Direction Arrow */}
-                                <div className="flex items-center justify-center">
-                                  <span className={`w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center transition-all group-hover:translate-x-0.5 shadow-2xs ${
-                                    isMarketGrayed
-                                      ? 'bg-gray-100 text-gray-400'
-                                      : 'bg-[#141715] group-hover:bg-[#c8f135] text-white group-hover:text-[#141715]'
-                                  }`}>
-                                    <ChevronRight className="w-4 h-4 sm:w-4.5 sm:h-4.5 stroke-[2.5]" />
-                                  </span>
-                                </div>
-                              </div>
-                            );
-                          })}
-
-                          {isCloudConnected && !hasCloudMarketsArrived && sortedMarkets.length < 6 &&
-                            Array.from({ length: 6 - sortedMarkets.length }).map((_, skIdx) => (
-                              <div
-                                key={`market-skeleton-card-${skIdx}`}
-                                aria-hidden="true"
-                                className="relative w-full bg-white border border-gray-200/90 rounded-[22px] p-2 sm:p-2.5 shadow-2xs grid grid-cols-5 gap-1.5 sm:gap-2 items-center select-none"
-                              >
-                                <div className="aspect-square w-full rounded-xl bg-slate-200 animate-pulse" />
-                                {Array.from({ length: 3 }).map((__, thumbIdx) => (
-                                  <div key={`msk-thumb-${skIdx}-${thumbIdx}`} className="aspect-square w-full rounded-xl bg-slate-100 animate-pulse" />
-                                ))}
-                                <div className="flex items-center justify-center">
-                                  <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-slate-200 animate-pulse" />
-                                </div>
-                              </div>
-                            ))}
-
-                          {/* Unified "Sabah başlayan" card cohesive with dark/lime theme */}
-                          {upcomingMarketGroups.length > 0 && (
-                            <div
-                              onClick={() => {
-                                captureHomeScrollBeforeLeave();
-                                setActiveUpcomingMarketId(upcomingMarketGroups[0]?.market.id ?? null);
-                                setShowFavorites(false);
-                                setActiveMarketId(null);
-                                setShowUpcomingView(true);
-                                window.scrollTo({ top: 0, behavior: 'auto' });
-                              }}
-                              role="button"
-                              tabIndex={0}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter' || e.key === ' ') {
-                                  e.preventDefault();
-                                  captureHomeScrollBeforeLeave();
-                                  setActiveUpcomingMarketId(upcomingMarketGroups[0]?.market.id ?? null);
-                                  setShowFavorites(false);
-                                  setActiveMarketId(null);
-                                  setShowUpcomingView(true);
-                                  window.scrollTo({ top: 0, behavior: 'auto' });
-                                }
-                              }}
-                              style={{ WebkitUserSelect: 'none', WebkitTouchCallout: 'none' }}
-                              className="relative w-full bg-[#141715] hover:bg-[#1c211d] active:scale-[0.995] border border-white/10 rounded-[22px] p-3 sm:p-3.5 text-white shadow-md transition-all flex items-center justify-between gap-2.5 cursor-pointer group select-none"
-                            >
-                              <div className="flex items-center gap-2.5 shrink-0">
-                                <div className="w-10 h-10 rounded-[14px] bg-[#c8f135] flex items-center justify-center shrink-0 text-[#141715] group-hover:scale-105 transition-transform">
-                                  <Clock className="w-5 h-5 stroke-[2.3]" />
-                                </div>
-                                <h3
-                                  style={{ WebkitUserSelect: 'none', WebkitTouchCallout: 'none' }}
-                                  className="flex flex-col leading-[1.08] text-sm sm:text-base font-black tracking-tight text-white select-none"
-                                >
-                                  <span>Sabah</span>
-                                  <span className="text-[#c8f135]">başlayan</span>
-                                </h3>
-                              </div>
-
-                              <div className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto scrollbar-hide select-none">
-                                {upcomingMarketGroups.map(({ market: upMarket, products: upProducts }) => (
-                                  <div
-                                    key={`upcoming-badge-${upMarket.id}`}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      captureHomeScrollBeforeLeave();
-                                      setActiveUpcomingMarketId(upMarket.id);
-                                      setShowFavorites(false);
-                                      setActiveMarketId(null);
-                                      setShowUpcomingView(true);
-                                      window.scrollTo({ top: 0, behavior: 'auto' });
-                                    }}
-                                    className="inline-flex items-center gap-1 bg-[#252926] hover:bg-[#2f3430] border border-white/10 rounded-xl px-1.5 py-1 transition-colors shrink-0"
-                                    title={`${upMarket.name}: ${upProducts.length} məhsul`}
-                                  >
-                                    <div className="w-5 h-5 sm:w-6 sm:h-6 rounded-md bg-white flex items-center justify-center overflow-hidden shrink-0">
-                                      {upMarket.logoUrl ? (
-                                        <img src={upMarket.logoUrl} alt={upMarket.name} className="w-full h-full object-contain p-0.5" />
-                                      ) : (
-                                        <span className="text-emerald-700 font-black text-[10px] sm:text-xs">
-                                          {upMarket.logoPlaceholder}
-                                        </span>
-                                      )}
-                                    </div>
-                                    <span className="text-xs sm:text-sm font-black text-[#c8f135] tabular-nums leading-none pr-0.5">
-                                      {upProducts.length}
-                                    </span>
-                                  </div>
-                                ))}
-                              </div>
-
-                              <span className="w-8 h-8 rounded-full bg-[#c8f135] group-hover:bg-[#d6fa52] text-[#141715] flex items-center justify-center transition-all group-hover:translate-x-0.5 shrink-0">
-                                <ChevronRight className="w-4 h-4 stroke-[2.5]" />
-                              </span>
-                            </div>
-                          )}
-                        </div>
-
                         {/* Fürsətlər ("Ucuzun da ucuzu") right below the Markets List — deferred offscreen until scrolled near */}
                         {groupedOpportunities.length > 0 && (() => {
                           const visibleHomeGroups = homeOppLimit > 0 ? groupedOpportunities.slice(0, homeOppLimit) : [];
-                          const colCount = Math.max(2, homeOppColumnCount);
-                          const colBuckets: Array<Array<{ group: typeof visibleHomeGroups[number]; idx: number }>> = Array.from({ length: colCount }, () => []);
-                          const colHeights = Array(colCount).fill(0);
-                          visibleHomeGroups.forEach((group, idx) => {
-                            let targetCol = 0;
-                            for (let c = 1; c < colCount; c++) {
-                              if (colHeights[c] < colHeights[targetCol]) targetCol = c;
-                            }
-                            colBuckets[targetCol].push({ group, idx });
-                            colHeights[targetCol] += 220 + group.variants.length * 42;
-                          });
 
                           return (
                             <section id="home-fursetler-section" className="space-y-3 pt-3 sm:pt-4 border-t border-gray-200/70 scroll-mt-24">
@@ -8070,33 +8577,33 @@ const App: React.FC = () => {
                                 style={{ WebkitUserSelect: 'none', WebkitTouchCallout: 'none' }}
                               >
                                 <div className="flex items-center gap-2 min-w-0">
-                                  <span className="inline-flex items-center gap-1.5 text-sm sm:text-base font-black text-gray-900 tracking-tight">
-                                    <TrendingDown className="w-4 h-4 sm:w-5 sm:h-5 text-emerald-600 shrink-0" />
+                                  <span className="inline-flex items-center gap-1.5 text-sm sm:text-base font-black text-[#172e63] tracking-tight">
+                                    <TrendingDown className="w-4 h-4 sm:w-5 sm:h-5 text-[#ef4444] shrink-0" />
                                     <span>Ucuzun da ucuzu</span>
                                   </span>
-                                  <span className="inline-flex items-center text-[11px] sm:text-xs font-black text-emerald-700 bg-emerald-50 border border-emerald-200/90 px-2 py-0.5 rounded-full tabular-nums">
+                                  <span className="inline-flex items-center text-[11px] sm:text-xs font-black text-[#1d4ed8] bg-white border border-gray-200/90 px-2 py-0.5 rounded-full tabular-nums shadow-2xs">
                                     {groupedOpportunities.length}
                                   </span>
                                 </div>
                               </div>
 
                               {visibleHomeGroups.length > 0 && (
-                                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-3.5 md:gap-4 items-start">
-                                  {colBuckets.map((colItems, colIdx) => (
-                                    <div key={`home-opp-col-${colIdx}`} className="flex flex-col gap-2.5 sm:gap-3.5 md:gap-4 min-w-0">
-                                      {colItems.map(({ group, idx }) => (
-                                        <GroupedProductCard
-                                          key={`home-opp-${group.productName}-${idx}`}
-                                          productName={group.productName}
-                                          category={group.category}
-                                          imageUrl={group.imageUrl}
-                                          variants={group.variants}
-                                          onClick={() => setOpportunityModalIndex(idx)}
-                                          isAdmin={isAdmin}
-                                          onExportInstagram={() => exportOpportunityPosterPng(group)}
-                                        />
-                                      ))}
-                                    </div>
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-3.5 items-stretch">
+                                  {visibleHomeGroups.map((group, idx) => (
+                                    <GroupedProductCard
+                                      key={`home-opp-${group.productName}-${idx}`}
+                                      productName={group.productName}
+                                      category={group.category}
+                                      imageUrl={group.imageUrl}
+                                      variants={group.variants}
+                                      onClick={() => setOpportunityModalIndex(idx)}
+                                      isAdmin={isAdmin}
+                                      onExportInstagram={() => {
+                                        void import('./components/OpportunityInstagramModal').then((m) =>
+                                          m.exportOpportunityPosterPng(group)
+                                        );
+                                      }}
+                                    />
                                   ))}
                                 </div>
                               )}
@@ -8204,7 +8711,11 @@ const App: React.FC = () => {
                                   }} 
                                   isFavorite={isFavorite(product.productName || '', mkt.id)} 
                                   onToggleFavorite={() => toggleFavorite(product, mkt.id)} 
-                                  onExportInstagram={isAdmin ? () => exportGeneralProductPosterPng(product, mkt, mktCatalog?.endDate) : undefined}
+                                  onExportInstagram={isAdmin ? () => {
+                                    void import('./components/OpportunityInstagramModal').then((m) =>
+                                      m.exportGeneralProductPosterPng(product, mkt, mktCatalog?.endDate)
+                                    );
+                                  } : undefined}
                                 />
                               </div>
                             );
@@ -8240,57 +8751,6 @@ const App: React.FC = () => {
                               }
                             });
                           }
-
-                          const marketSearchLabel = `${formatMarketLocative(mkt.name)} axtar`;
-
-                          const renderQuickSearchRow = (keyPrefix: string) => (
-                            <div className="flex items-center gap-2 px-0.5">
-                              <button
-                                type="button"
-                                onClick={() => setOpenSearchTrigger(prev => prev + 1)}
-                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200/80 border border-gray-200/90 text-gray-900 text-xs sm:text-[13px] font-extrabold shadow-2xs active:scale-95 transition-all cursor-pointer shrink-0"
-                                title={marketSearchLabel}
-                                aria-label={marketSearchLabel}
-                              >
-                                <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.5] shrink-0" />
-                                <span className="leading-none whitespace-nowrap">{marketSearchLabel}</span>
-                              </button>
-                              <div className="flex-1 min-w-0 flex items-center gap-1.5 sm:gap-2 overflow-x-auto scrollbar-hide touch-pan-x py-0.5">
-                                {recentSearches.map((term, idx) => {
-                                  const tagColor = CATEGORY_TAG_COLORS[idx % CATEGORY_TAG_COLORS.length] || CATEGORY_TAG_COLORS[0];
-                                  const displayLabel = formatSearchChipLabel(term);
-                                  return (
-                                    <div
-                                      key={`${keyPrefix}-${mkt.id}-${term}-${idx}`}
-                                      className={`inline-flex items-center rounded-lg border text-xs sm:text-[13px] font-bold transition-all select-none shadow-2xs shrink-0 ${tagColor.chip}`}
-                                    >
-                                      <button
-                                        type="button"
-                                        onClick={() => handleQuickSearch(term)}
-                                        title={term}
-                                        className="inline-flex items-center gap-1.5 pl-2.5 pr-1 py-1.5 cursor-pointer active:scale-95"
-                                      >
-                                        <Clock className="w-3.5 h-3.5 shrink-0 opacity-80" />
-                                        <span className="leading-none whitespace-nowrap">{displayLabel}</span>
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          removeRecentSearch(term);
-                                        }}
-                                        title={`"${term}" axtarışını sil`}
-                                        aria-label={`"${term}" axtarışını sil`}
-                                        className="inline-flex items-center justify-center w-5 h-5 mr-1 rounded-md opacity-70 hover:opacity-100 hover:bg-black/10 active:scale-90 transition-all cursor-pointer shrink-0"
-                                      >
-                                        <X className="w-3 h-3 stroke-[2.5]" />
-                                      </button>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          );
 
                           const renderBoostedCompactStrip = () => {
                             if (activeMarketBoostedProducts.length === 0) return null;
@@ -8372,16 +8832,13 @@ const App: React.FC = () => {
                               {/* Products Grid for this market */}
                               {slicedOrdered.length > 0 ? (
                                 effectiveHasCategories ? (
-                                    /* Grouped by Categories View (Quick-Search + Flat Product Grid per category; category pills live in sticky top header) */
+                                    /* Grouped by Categories View (Flat Product Grid per category; category pills live in sticky top header) */
                                     <div className="space-y-4 sm:space-y-6 relative">
-                                      <div className="space-y-2.5">
-                                        {renderQuickSearchRow('mkt')}
-                                        {safeOffset === 0 && activeMarketBoostedProducts.length > 0 && (
-                                          <div className="pt-0.5 pb-2 border-b border-gray-200/70">
-                                            {renderBoostedCompactStrip()}
-                                          </div>
-                                        )}
-                                      </div>
+                                      {safeOffset === 0 && activeMarketBoostedProducts.length > 0 && (
+                                        <div className="pt-0.5 pb-2 border-b border-gray-200/70">
+                                          {renderBoostedCompactStrip()}
+                                        </div>
+                                      )}
 
                                       {hasMoreAbove && (
                                         <div ref={loadMoreTopSentinelRef} className="h-0 overflow-hidden" aria-hidden="true" />
@@ -8389,7 +8846,6 @@ const App: React.FC = () => {
 
                                       {groupedCategorySections.map((group, groupIdx) => {
                                         const isUpcomingGroup = group.isUpcoming;
-                                        const tagColor = CATEGORY_TAG_COLORS[group.colorIdx] || CATEGORY_TAG_COLORS[0];
                                         return (
                                           <div
                                             key={group.category}
@@ -8402,10 +8858,10 @@ const App: React.FC = () => {
                                           >
                                             {isUpcomingGroup ? (
                                               <div className="flex items-center justify-start">
-                                                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs sm:text-sm font-extrabold shadow-2xs select-none bg-emerald-50 text-emerald-800 border-emerald-300">
-                                                  <Clock className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                                                <div className="inline-flex items-center gap-1.5 rounded-full px-3 sm:px-3.5 py-1.5 text-xs sm:text-[13px] font-bold border bg-emerald-50 text-emerald-800 border-emerald-200 shadow-[0_1px_2px_rgba(0,0,0,0.02)] select-none">
+                                                  <Clock className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                                                   <span>{group.category}</span>
-                                                  <span className="text-[10px] sm:text-xs font-black px-1.5 py-0.5 leading-none rounded-md bg-emerald-600 text-white tabular-nums">
+                                                  <span className="text-[11px] sm:text-xs font-extrabold tabular-nums leading-none text-emerald-700">
                                                     {group.catTotalCount || group.items.length}
                                                   </span>
                                                 </div>
@@ -8413,9 +8869,9 @@ const App: React.FC = () => {
                                             ) : (
                                               (groupIdx > 0 || safeOffset > 0 || activeMarketBoostedProducts.length > 0) && (
                                                 <div className="flex items-center justify-start">
-                                                  <div className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs sm:text-sm font-extrabold shadow-2xs select-none ${tagColor.chip}`}>
+                                                  <div className="inline-flex items-center gap-1.5 rounded-full px-3 sm:px-3.5 py-1.5 text-xs sm:text-[13px] font-bold border bg-white text-[#172e63] border-gray-200/85 shadow-[0_1px_2px_rgba(0,0,0,0.02)] select-none">
                                                     <span>{group.category}</span>
-                                                    <span className={`text-[10px] sm:text-xs font-black px-1.5 py-0.5 leading-none rounded-md ${tagColor.count}`}>
+                                                    <span className="text-[11px] sm:text-xs font-semibold tabular-nums leading-none text-gray-400">
                                                       {group.catTotalCount || group.items.length}
                                                     </span>
                                                   </div>
@@ -8432,8 +8888,6 @@ const App: React.FC = () => {
                                     </div>
                                 ) : (
                                   <div className="space-y-2.5 sm:space-y-3">
-                                    {renderQuickSearchRow('mkt-nocat')}
-
                                     {safeOffset === 0 && activeMarketBoostedProducts.length > 0 && (
                                       <div className="pb-2 border-b border-gray-100">
                                         {renderBoostedCompactStrip()}
@@ -8472,7 +8926,6 @@ const App: React.FC = () => {
                                       <div key={`cat-skel-${i}`} className="h-7 w-20 sm:w-24 rounded-lg bg-gray-100 border border-gray-200/70 animate-pulse" />
                                     ))}
                                   </div>
-                                  {renderQuickSearchRow('mkt-skel')}
                                   <div className={gridClassName}>
                                     {Array.from({ length: productViewMode === 'grid' ? 9 : 6 }).map((_, sIdx) => (
                                       <div key={`prod-skel-${sIdx}`} className="bg-white rounded-xl sm:rounded-2xl overflow-hidden flex flex-col border border-gray-100 shadow-2xs">
@@ -8536,6 +8989,12 @@ const App: React.FC = () => {
                 )}
             </>
             )}
+            {isInitialOpeningLoading && (
+              <div className="flex items-center justify-center gap-2 py-6 text-xs font-bold text-slate-500 animate-[revealDown_0.25s_ease-out]">
+                <Loader2 className="w-4 h-4 text-[#1d4ed8] animate-spin" />
+                <span>Endirimlər yüklənir...</span>
+              </div>
+            )}
           </main>
         </div>
       </div>
@@ -8584,7 +9043,11 @@ const App: React.FC = () => {
           onClick={handleScrollToTop}
           aria-label="Yuxarı qayıt"
           title="Yuxarı qayıt"
-          className={`fixed right-3 sm:right-6 bottom-[82px] sm:bottom-[96px] z-30 w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-white/95 hover:bg-emerald-50 text-gray-800 hover:text-emerald-700 border border-gray-200/90 shadow-[0_4px_16px_rgba(0,0,0,0.14)] backdrop-blur-md flex items-center justify-center transition-all duration-200 active:scale-90 cursor-pointer ${
+          className={`fixed right-3 sm:right-6 ${
+            !isLoading && !showFavorites && !isSearchResultsViewportMode && recentSearches.length > 0
+              ? 'bottom-[120px] sm:bottom-[136px]'
+              : 'bottom-[82px] sm:bottom-[96px]'
+          } z-30 w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-white/95 hover:bg-emerald-50 text-gray-800 hover:text-emerald-700 border border-gray-200/90 shadow-[0_4px_16px_rgba(0,0,0,0.14)] backdrop-blur-md flex items-center justify-center transition-all duration-200 active:scale-90 cursor-pointer ${
             showScrollToTop
               ? 'opacity-100 translate-y-0 scale-100 pointer-events-auto'
               : 'opacity-0 translate-y-2 scale-90 pointer-events-none'
@@ -8620,126 +9083,155 @@ const App: React.FC = () => {
           favoritesCount={favorites.length}
           openSearchTrigger={openSearchTrigger}
           blurOnClear={Boolean(preSearchMarketOrigin)}
+          recentSearches={recentSearches}
+          onQuickSearch={handleQuickSearch}
+          onRemoveRecentSearch={removeRecentSearch}
+          formatSearchChipLabel={formatSearchChipLabel}
+          showHistoryStrip={!isLoading && !showFavorites && !isSearchResultsViewportMode}
         />
 
-        <ScannerModal isOpen={isScannerOpen} onClose={() => setIsScannerOpen(false)} selectedMarket={currentMarket?.name || ''} marketUrl={currentMarket?.url || ''} currentLogoUrl={currentMarket?.logoUrl} existingCatalogs={currentMarket?.catalogs} onStreamStart={handleStreamStart} onStreamUpdate={handleStreamUpdate} onStreamEnd={handleStreamEnd} onLogoUpdate={handleLogoUpdate} />
-        <AdminLoginModal isOpen={isLoginModalOpen} onClose={() => setIsLoginModalOpen(false)} onLoginSuccess={() => setIsAdmin(true)} />
-        <AddMarketModal isOpen={isAddMarketModalOpen} onClose={() => setIsAddMarketModalOpen(false)} onAdd={handleAddMarket} />
-        {marketToEdit && <EditMarketModal isOpen={!!marketToEdit} onClose={() => setMarketToEdit(null)} market={marketToEdit} onSave={handleUpdateMarket} onDelete={handleDeleteMarket} />}
-        {productToEdit && activeMarketId && <EditProductModal isOpen={!!productToEdit} onClose={() => setProductToEdit(null)} product={productToEdit.product} onSave={handleUpdateProduct} />}
-        <DatabaseModal isOpen={isDatabaseModalOpen} onClose={() => setIsDatabaseModalOpen(false)} onSave={saveDatabaseConfig} currentConfig={supabaseConfig} />
-        <MarketOrderModal
-          isOpen={isMarketOrderModalOpen}
-          onClose={() => setIsMarketOrderModalOpen(false)}
-          markets={defaultSortedMarkets}
-          isMarketExpiredFn={isMarketFullyExpired}
-          onApplyOrder={(orderedIds) => {
-            setCustomMarketOrder(orderedIds);
-            handleUpdateNotifPrefs({
-              ...notifPrefsRef.current,
-              selectedMarketIds: [...orderedIds],
-              manualMarketSelection: false,
-            });
-          }}
-          onResetDefault={() => {
-            setCustomMarketOrder([]);
-            handleUpdateNotifPrefs({
-              ...notifPrefsRef.current,
-              selectedMarketIds: null,
-              manualMarketSelection: false,
-            });
-          }}
-        />
-        <PriceGuessGameModal
-          isOpen={isPriceGameOpen}
-          onClose={() => setIsPriceGameOpen(false)}
-          markets={sortedMarkets}
-        />
-        <BannerEditorModal
-          isOpen={isFeaturedAdModalOpen}
-          onClose={() => {
-            setIsFeaturedAdModalOpen(false);
-            setAdManagerEditId(null);
-          }}
-          featuredAds={featuredAds}
-          swipeAds={swipeAds}
-          upcomingCampaigns={upcomingCampaigns}
-          markets={sortedMarkets}
-          initialTab={adManagerInitialTab}
-          initialEditAdId={adManagerEditId}
-          onSaveAllAds={handleSaveAllAds}
-        />
-        {(() => {
-          const resolveModalMarketId = (item?: { product: DiscountProduct; marketName: string; marketId?: string } | null) => {
-            if (!item) return '';
+        <Suspense fallback={null}>
+          {isScannerOpen && (
+            <ScannerModal isOpen={isScannerOpen} onClose={() => setIsScannerOpen(false)} selectedMarket={currentMarket?.name || ''} marketUrl={currentMarket?.url || ''} currentLogoUrl={currentMarket?.logoUrl} existingCatalogs={currentMarket?.catalogs} onStreamStart={handleStreamStart} onStreamUpdate={handleStreamUpdate} onStreamEnd={handleStreamEnd} onLogoUpdate={handleLogoUpdate} />
+          )}
+          {isLoginModalOpen && (
+            <AdminLoginModal isOpen={isLoginModalOpen} onClose={() => setIsLoginModalOpen(false)} onLoginSuccess={() => setIsAdmin(true)} />
+          )}
+          {isAddMarketModalOpen && (
+            <AddMarketModal isOpen={isAddMarketModalOpen} onClose={() => setIsAddMarketModalOpen(false)} onAdd={handleAddMarket} />
+          )}
+          {marketToEdit && (
+            <EditMarketModal isOpen={!!marketToEdit} onClose={() => setMarketToEdit(null)} market={marketToEdit} onSave={handleUpdateMarket} onDelete={handleDeleteMarket} />
+          )}
+          {productToEdit && activeMarketId && (
+            <EditProductModal isOpen={!!productToEdit} onClose={() => setProductToEdit(null)} product={productToEdit.product} onSave={handleUpdateProduct} />
+          )}
+          {isDatabaseModalOpen && (
+            <DatabaseModal isOpen={isDatabaseModalOpen} onClose={() => setIsDatabaseModalOpen(false)} onSave={saveDatabaseConfig} currentConfig={supabaseConfig} />
+          )}
+          {isMarketOrderModalOpen && (
+            <MarketOrderModal
+              isOpen={isMarketOrderModalOpen}
+              onClose={() => setIsMarketOrderModalOpen(false)}
+              markets={defaultSortedMarkets}
+              isMarketExpiredFn={isMarketFullyExpired}
+              onApplyOrder={(orderedIds) => {
+                setCustomMarketOrder(orderedIds);
+                handleUpdateNotifPrefs({
+                  ...notifPrefsRef.current,
+                  selectedMarketIds: [...orderedIds],
+                  manualMarketSelection: false,
+                });
+              }}
+              onResetDefault={() => {
+                setCustomMarketOrder([]);
+                handleUpdateNotifPrefs({
+                  ...notifPrefsRef.current,
+                  selectedMarketIds: null,
+                  manualMarketSelection: false,
+                });
+              }}
+            />
+          )}
+          {isPriceGameOpen && (
+            <PriceGuessGameModal
+              isOpen={isPriceGameOpen}
+              onClose={() => setIsPriceGameOpen(false)}
+              markets={sortedMarkets}
+            />
+          )}
+          {isFeaturedAdModalOpen && (
+            <BannerEditorModal
+              isOpen={isFeaturedAdModalOpen}
+              onClose={() => {
+                setIsFeaturedAdModalOpen(false);
+                setAdManagerEditId(null);
+              }}
+              featuredAds={featuredAds}
+              swipeAds={swipeAds}
+              upcomingCampaigns={upcomingCampaigns}
+              markets={sortedMarkets}
+              initialTab={adManagerInitialTab}
+              initialEditAdId={adManagerEditId}
+              onSaveAllAds={handleSaveAllAds}
+            />
+          )}
+          {viewProduct && (() => {
+            const resolveModalMarketId = (item?: { product: DiscountProduct; marketName: string; marketId?: string } | null) => {
+              if (!item) return '';
+              return (
+                item.marketId ||
+                (item.product as any)?.marketId ||
+                displayMarkets.find(m => m.name.trim().toLowerCase() === (item.marketName || '').trim().toLowerCase())?.id ||
+                ''
+              );
+            };
+            const modalMarketId = resolveModalMarketId(viewProduct);
+
             return (
-              item.marketId ||
-              (item.product as any)?.marketId ||
-              displayMarkets.find(m => m.name.trim().toLowerCase() === (item.marketName || '').trim().toLowerCase())?.id ||
-              ''
+              <ProductDetailModal 
+                isOpen={!!viewProduct} 
+                onClose={() => setViewProduct(null)} 
+                product={viewProduct?.product || null} 
+                marketName={viewProduct?.marketName || ''} 
+                allMarkets={sortedMarkets} 
+                onCompareClick={handleCompareClick} 
+                canGoBack={!!previousViewState} 
+                onBack={handleRestorePreviousView} 
+                catalogEndDate={viewProduct?.catalogEndDate} 
+                currentIndex={viewProduct?.currentIndex}
+                totalCount={viewProduct?.productList?.length}
+                productList={viewProduct?.productList}
+                onSelectIndex={handleSelectIndexInModal}
+                onSelectMarketInModal={handleNavigateToMarketFromModal}
+                swipeAds={swipeAds}
+                swipeAdFirstOffset={getSwipeAdFirstOffset()}
+                onSwipeProgress={handleSwipeProgress}
+                isFavorite={Boolean(viewProduct && modalMarketId && isFavorite(viewProduct.product.productName || '', modalMarketId))}
+                onToggleFavorite={viewProduct && modalMarketId ? () => toggleFavorite(viewProduct.product, modalMarketId) : undefined}
+                onEnsureFavorite={viewProduct && modalMarketId ? () => ensureFavorite(viewProduct.product, modalMarketId) : undefined}
+                checkIsFavorite={(item) => {
+                  const mId = resolveModalMarketId(item);
+                  return Boolean(mId && isFavorite(item.product.productName || '', mId));
+                }}
+                onToggleFavoriteItem={(item) => {
+                  const mId = resolveModalMarketId(item);
+                  if (mId) toggleFavorite(item.product, mId);
+                }}
+                onEnsureFavoriteItem={(item) => {
+                  const mId = resolveModalMarketId(item);
+                  if (mId) ensureFavorite(item.product, mId);
+                }}
+              />
             );
-          };
-          const modalMarketId = resolveModalMarketId(viewProduct);
+          })()}
 
-          return (
-            <ProductDetailModal 
-              isOpen={!!viewProduct} 
-              onClose={() => setViewProduct(null)} 
-              product={viewProduct?.product || null} 
-              marketName={viewProduct?.marketName || ''} 
-              allMarkets={sortedMarkets} 
-              onCompareClick={handleCompareClick} 
-              canGoBack={!!previousViewState} 
-              onBack={handleRestorePreviousView} 
-              catalogEndDate={viewProduct?.catalogEndDate} 
-              currentIndex={viewProduct?.currentIndex}
-              totalCount={viewProduct?.productList?.length}
-              productList={viewProduct?.productList}
-              onSelectIndex={handleSelectIndexInModal}
-              onSelectMarketInModal={handleNavigateToMarketFromModal}
+          {opportunityModalIndex !== null && (
+            <OpportunityDetailModal
+              isOpen={opportunityModalIndex !== null}
+              onClose={() => setOpportunityModalIndex(null)}
+              items={groupedOpportunities}
+              initialIndex={opportunityModalIndex ?? 0}
+              allMarkets={displayMarkets}
+              onSelectIndex={(newIdx) => setOpportunityModalIndex(newIdx)}
               swipeAds={swipeAds}
               swipeAdFirstOffset={getSwipeAdFirstOffset()}
               onSwipeProgress={handleSwipeProgress}
-              isFavorite={Boolean(viewProduct && modalMarketId && isFavorite(viewProduct.product.productName || '', modalMarketId))}
-              onToggleFavorite={viewProduct && modalMarketId ? () => toggleFavorite(viewProduct.product, modalMarketId) : undefined}
-              onEnsureFavorite={viewProduct && modalMarketId ? () => ensureFavorite(viewProduct.product, modalMarketId) : undefined}
-              checkIsFavorite={(item) => {
-                const mId = resolveModalMarketId(item);
-                return Boolean(mId && isFavorite(item.product.productName || '', mId));
-              }}
-              onToggleFavoriteItem={(item) => {
-                const mId = resolveModalMarketId(item);
-                if (mId) toggleFavorite(item.product, mId);
-              }}
-              onEnsureFavoriteItem={(item) => {
-                const mId = resolveModalMarketId(item);
-                if (mId) ensureFavorite(item.product, mId);
-              }}
+              checkIsFavorite={(productName, marketId) => isFavorite(productName, marketId)}
+              onToggleFavorite={(prod, marketId) => toggleFavorite(prod, marketId)}
+              onEnsureFavorite={(prod, marketId) => ensureFavorite(prod, marketId)}
             />
-          );
-        })()}
+          )}
 
-        <OpportunityDetailModal
-          isOpen={opportunityModalIndex !== null}
-          onClose={() => setOpportunityModalIndex(null)}
-          items={groupedOpportunities}
-          initialIndex={opportunityModalIndex ?? 0}
-          allMarkets={displayMarkets}
-          onSelectIndex={(newIdx) => setOpportunityModalIndex(newIdx)}
-          swipeAds={swipeAds}
-          swipeAdFirstOffset={getSwipeAdFirstOffset()}
-          onSwipeProgress={handleSwipeProgress}
-          checkIsFavorite={(productName, marketId) => isFavorite(productName, marketId)}
-          onToggleFavorite={(prod, marketId) => toggleFavorite(prod, marketId)}
-          onEnsureFavorite={(prod, marketId) => ensureFavorite(prod, marketId)}
-        />
-
-        <OpportunityInstagramModal
-          isOpen={opportunityInstagramIndex !== null}
-          onClose={() => setOpportunityInstagramIndex(null)}
-          items={groupedOpportunities}
-          initialIndex={opportunityInstagramIndex ?? 0}
-        />
+          {opportunityInstagramIndex !== null && (
+            <OpportunityInstagramModal
+              isOpen={opportunityInstagramIndex !== null}
+              onClose={() => setOpportunityInstagramIndex(null)}
+              items={groupedOpportunities}
+              initialIndex={opportunityInstagramIndex ?? 0}
+            />
+          )}
+        </Suspense>
 
         {isHomeView &&
           !isInstalled &&
@@ -8784,46 +9276,52 @@ const App: React.FC = () => {
           </div>
         )}
 
-        <NotificationPermissionModal
-          isOpen={isNotifModalOpen}
-          onClose={() => {
-            setIsNotifModalOpen(false);
-            if (notifPermission === 'default' && notifPrefsRef.current.enabled) {
-              dismissNotificationPrompt();
-            }
-          }}
-          permission={notifPermission}
-          prefs={notifPrefs}
-          markets={sortedMarkets.map((m) => ({
-            id: m.id,
-            name: m.name,
-            logoUrl: m.logoUrl,
-          }))}
-          nearbyMarketIds={customMarketOrder}
-          onRequestPermission={handleRequestNotificationPermission}
-          onUpdatePrefs={handleUpdateNotifPrefs}
-        />
+        <Suspense fallback={null}>
+          {isNotifModalOpen && (
+            <NotificationPermissionModal
+              isOpen={isNotifModalOpen}
+              onClose={() => {
+                setIsNotifModalOpen(false);
+                if (notifPermission === 'default' && notifPrefsRef.current.enabled) {
+                  dismissNotificationPrompt();
+                }
+              }}
+              permission={notifPermission}
+              prefs={notifPrefs}
+              markets={sortedMarkets.map((m) => ({
+                id: m.id,
+                name: m.name,
+                logoUrl: m.logoUrl,
+              }))}
+              nearbyMarketIds={customMarketOrder}
+              onRequestPermission={handleRequestNotificationPermission}
+              onUpdatePrefs={handleUpdateNotifPrefs}
+            />
+          )}
 
-        <PwaInstallModal
-          isOpen={isPwaInstallModalOpen}
-          onClose={() => setIsPwaInstallModalOpen(false)}
-          isInstallable={isInstallable}
-          isIOS={isIOS}
-          onInstallClick={triggerPwaInstall}
-        />
+          {isPwaInstallModalOpen && (
+            <PwaInstallModal
+              isOpen={isPwaInstallModalOpen}
+              onClose={() => setIsPwaInstallModalOpen(false)}
+              isInstallable={isInstallable}
+              isIOS={isIOS}
+              onInstallClick={triggerPwaInstall}
+            />
+          )}
 
-        {isAdmin && (
-          <AdminPushModal
-            isOpen={isAdminPushModalOpen}
-            onClose={() => setIsAdminPushModalOpen(false)}
-            isCloudConnected={isCloudConnected}
-            marketOptions={sortedMarkets.map((m) => ({
-              id: m.id,
-              name: m.name,
-              path: `/${getMarketSlug(m)}`,
-            }))}
-          />
-        )}
+          {isAdmin && isAdminPushModalOpen && (
+            <AdminPushModal
+              isOpen={isAdminPushModalOpen}
+              onClose={() => setIsAdminPushModalOpen(false)}
+              isCloudConnected={isCloudConnected}
+              marketOptions={sortedMarkets.map((m) => ({
+                id: m.id,
+                name: m.name,
+                path: `/${getMarketSlug(m)}`,
+              }))}
+            />
+          )}
+        </Suspense>
 
     </>
   );

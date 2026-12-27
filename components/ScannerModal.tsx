@@ -33,7 +33,6 @@ const ScannerModal: React.FC<ScannerModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [urlInput, setUrlInput] = useState(marketUrl);
   const [activeTab, setActiveTab] = useState<'link' | 'file'>('link');
-  const [scanProgress, setScanProgress] = useState<{current: number, total: number} | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [logoInput, setLogoInput] = useState(currentLogoUrl || '');
@@ -52,7 +51,6 @@ const ScannerModal: React.FC<ScannerModalProps> = ({
       setLogoInput(currentLogoUrl || '');
       setIsInitializing(false);
       setError(null);
-      setScanProgress(null);
       
       if (existingCatalogs.length > 0) {
         setSelectedCatalogId(existingCatalogs[0].id);
@@ -114,74 +112,25 @@ const ScannerModal: React.FC<ScannerModalProps> = ({
       targetCatalogId = Date.now().toString();
     }
 
-    const accumulatedProducts: DiscountProduct[] = [];
-
     try {
-      // 1. Check if it is a PDF that needs page-by-page processing
-      if (mimeType === 'application/pdf' || (typeof data === 'string' && data.startsWith('application/pdf'))) {
-        const pdfData = data instanceof ArrayBuffer ? data : convertDataURIToBinary(data as string);
-        const pdfjsLib = (window as any).pdfjsLib || (window as any)['pdfjs-dist/build/pdf'];
-        if (pdfjsLib?.GlobalWorkerOptions && !pdfjsLib.GlobalWorkerOptions.workerSrc) {
-          pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-        }
-        const loadingTask = pdfjsLib.getDocument({ data: pdfData });
-        const pdf = await loadingTask.promise;
-        const numPages = pdf.numPages;
-        
-        setScanProgress({ current: 0, total: numPages });
+      const base64Data =
+        typeof data === 'string'
+          ? (data.includes(',') ? data.split(',')[1] : data)
+          : btoa(new Uint8Array(data).reduce((acc, byte) => acc + String.fromCharCode(byte), ''));
 
-        for (let i = 1; i <= numPages; i++) {
-          setScanProgress({ current: i, total: numPages });
-          
-          const page = await pdf.getPage(i);
-          const viewport = page.getViewport({ scale: 2.0 }); // Higher scale for better OCR
-          const canvas = document.createElement('canvas');
-          const context = canvas.getContext('2d');
-          canvas.height = viewport.height;
-          canvas.width = viewport.width;
-
-          await page.render({ canvasContext: context!, viewport }).promise;
-          
-          const pageBase64 = canvas.toDataURL('image/jpeg', 0.85).split(',')[1];
-          
-          await analyzeCatalogStream(
-            pageBase64, 
-            'image/jpeg', 
-            selectedMarket,
-            (newProducts) => {
-              const batchNow = Date.now();
-              // Merge products while avoiding exact duplicates on the same page stream
-              newProducts.forEach((np, npIdx) => {
-                const exists = accumulatedProducts.some(ap => ap.productName === np.productName && ap.newPrice === np.newPrice);
-                if (!exists) {
-                  accumulatedProducts.push({
-                    ...np,
-                    addedAt: typeof np.addedAt === 'number' ? np.addedAt : (batchNow - npIdx),
-                  });
-                }
-              });
-              onStreamUpdate([...accumulatedProducts], targetCatalogId, targetCatalogName, startDate, endDate);
-            }
-          );
+      await analyzeCatalogStream(
+        base64Data,
+        mimeType,
+        selectedMarket,
+        (products) => {
+          const batchNow = Date.now();
+          const stamped = products.map((p, idx) => ({
+            ...p,
+            addedAt: typeof p.addedAt === 'number' ? p.addedAt : (batchNow - idx),
+          }));
+          onStreamUpdate(stamped, targetCatalogId, targetCatalogName, startDate, endDate);
         }
-      } else {
-        // 2. Process as a single image
-        const base64Data = typeof data === 'string' ? (data.includes(',') ? data.split(',')[1] : data) : btoa(new Uint8Array(data).reduce((data, byte) => data + String.fromCharCode(byte), ''));
-        
-        await analyzeCatalogStream(
-          base64Data, 
-          mimeType, 
-          selectedMarket,
-          (products) => {
-            const batchNow = Date.now();
-            const stamped = products.map((p, idx) => ({
-              ...p,
-              addedAt: typeof p.addedAt === 'number' ? p.addedAt : (batchNow - idx),
-            }));
-            onStreamUpdate(stamped, targetCatalogId, targetCatalogName, startDate, endDate);
-          }
-        );
-      }
+      );
 
       onStreamEnd(url, targetCatalogId);
       onClose();
@@ -189,20 +138,8 @@ const ScannerModal: React.FC<ScannerModalProps> = ({
       console.error(err);
       onStreamEnd(url, targetCatalogId);
       setIsInitializing(false);
-      setError(err.message || "Xəta baş verdi. Kataloq oxuna bilmədi.");
+      setError(err.message || "Xəta baş verdi. Şəkil oxuna bilmədi.");
     }
-  };
-
-  const convertDataURIToBinary = (dataURI: string) => {
-    const base64Index = dataURI.indexOf(';base64,') + ';base64,'.length;
-    const base64 = dataURI.substring(base64Index);
-    const raw = window.atob(base64);
-    const rawLength = raw.length;
-    const array = new Uint8Array(new ArrayBuffer(rawLength));
-    for (let i = 0; i < rawLength; i++) {
-      array[i] = raw.charCodeAt(i);
-    }
-    return array;
   };
 
   const handleUrlScan = async () => {
@@ -225,7 +162,7 @@ const ScannerModal: React.FC<ScannerModalProps> = ({
       if (!response.ok) throw new Error("Linkdən fayl yüklənə bilmədi.");
       
       const blob = await response.blob();
-      const mimeType = blob.type || 'application/pdf';
+      const mimeType = blob.type || 'image/jpeg';
       const arrayBuffer = await blob.arrayBuffer();
       
       processFile(arrayBuffer, mimeType, urlInput);
@@ -244,7 +181,7 @@ const ScannerModal: React.FC<ScannerModalProps> = ({
       return;
     }
 
-    const mimeType = file.type || (file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/jpeg');
+    const mimeType = file.type || 'image/jpeg';
     const reader = new FileReader();
     reader.onload = (e) => {
       const data = e.target?.result;
@@ -399,17 +336,7 @@ const ScannerModal: React.FC<ScannerModalProps> = ({
             {isInitializing ? (
               <div className="py-8 text-center">
                  <Loader2 className="h-12 w-12 animate-spin mx-auto mb-4 text-blue-600" />
-                 {scanProgress ? (
-                   <div className="space-y-4">
-                      <p className="text-base font-bold text-gray-900">Səhifə {scanProgress.current} / {scanProgress.total} taranır...</p>
-                      <div className="w-full bg-gray-200 rounded-full h-2.5 max-w-xs mx-auto">
-                        <div className="bg-blue-600 h-2.5 rounded-full transition-all duration-500" style={{ width: `${(scanProgress.current / scanProgress.total) * 100}%` }}></div>
-                      </div>
-                      <p className="text-xs text-gray-500">Hər səhifə dəqiqlik üçün tək-tək analiz edilir.</p>
-                   </div>
-                 ) : (
-                   <p className="text-base font-bold text-gray-900">Fayl emal edilir...</p>
-                 )}
+                 <p className="text-base font-bold text-gray-900">Şəkil emal edilir...</p>
               </div>
             ) : (
               <>
@@ -424,7 +351,7 @@ const ScannerModal: React.FC<ScannerModalProps> = ({
                         value={urlInput}
                         onChange={(e) => setUrlInput(e.target.value)}
                         className="block w-full pl-10 pr-3 py-2 border border-gray-300 rounded-lg focus:ring-green-500 focus:border-green-500 sm:text-sm"
-                        placeholder="https://site.az/katalog.pdf"
+                        placeholder="https://site.az/katalog.jpg"
                       />
                     </div>
                     <button
@@ -443,11 +370,11 @@ const ScannerModal: React.FC<ScannerModalProps> = ({
                     onClick={() => fileInputRef.current?.click()}
                   >
                     <FileText className="h-10 w-10 text-gray-400 group-hover:text-green-500 mx-auto mb-2" />
-                    <span className="text-sm font-medium text-gray-600">PDF və ya Şəkil Seç</span>
+                    <span className="text-sm font-medium text-gray-600">Şəkil Seç</span>
                     <input 
                       type="file" 
                       className="sr-only" 
-                      accept="image/*,application/pdf"
+                      accept="image/*"
                       ref={fileInputRef}
                       onChange={handleFileUpload}
                     />

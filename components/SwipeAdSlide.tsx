@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { ExternalLink, ChevronUp, ChevronDown, Megaphone, ShoppingCart } from 'lucide-react';
 import { BannerData } from '../types';
-import { normalizeAdLinkUrl } from './BannerEditorModal';
+import { normalizeAdLinkUrl } from '../utils/adHelpers';
 import HtmlAdFrame from './HtmlAdFrame';
 
 interface SwipeAdSlideProps {

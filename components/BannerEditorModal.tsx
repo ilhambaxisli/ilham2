@@ -27,8 +27,10 @@ import {
   resolveMarketForCampaign,
 } from '../utils/upcomingCampaigns';
 import HtmlAdFrame from './HtmlAdFrame';
+import { AdManagerTab, normalizeAdLinkUrl } from '../utils/adHelpers';
 
-export type AdManagerTab = 'featured' | 'swipe' | 'upcoming';
+export type { AdManagerTab };
+export { normalizeAdLinkUrl };
 
 interface BannerEditorModalProps {
   isOpen: boolean;
@@ -45,14 +47,6 @@ interface BannerEditorModalProps {
     upcomingCampaigns: UpcomingCampaign[]
   ) => void;
 }
-
-export const normalizeAdLinkUrl = (raw?: string): string => {
-  const trimmed = (raw || '').trim();
-  if (!trimmed) return '';
-  if (/^(javascript|data|vbscript):/i.test(trimmed)) return '';
-  if (/^https?:\/\//i.test(trimmed)) return trimmed;
-  return `https://${trimmed.replace(/^\/+/, '')}`;
-};
 
 const PRODUCT_CATEGORIES: ProductCategory[] = [
   'Meyvə & Tərəvəz',

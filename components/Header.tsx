@@ -31,14 +31,48 @@ const Header: React.FC<HeaderProps> = ({
   return (
     <header className="bg-white border-b border-gray-100">
       <div className="max-w-6xl mx-auto px-3 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between py-2.5 sm:py-3">
+        <div className="flex items-center justify-between pt-4 pb-2.5 sm:pt-5 sm:pb-3">
           
           {/* Logo Section */}
           <div 
             onClick={onLogoClick}
-            className="flex items-center gap-2 text-green-600 cursor-pointer hover:opacity-80 transition-opacity select-none"
+            className="flex items-center gap-2.5 text-green-600 cursor-pointer hover:opacity-80 transition-opacity select-none"
           >
-            <ShoppingCart className="h-7 w-7 sm:h-8 sm:w-8" />
+            <span className="relative inline-flex items-center justify-center shrink-0">
+              <ShoppingCart className="h-7 w-7 sm:h-8 sm:w-8 relative" />
+              {/* Clean Santa hat mapped to ShoppingCart's exact 0..24 coordinate grid (basket rim: x=6..22, y=6) */}
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                className="pointer-events-none absolute inset-0 h-7 w-7 sm:h-8 sm:w-8 overflow-visible z-10"
+              >
+                {/* Red hat covering the full width of the basket opening */}
+                <path
+                  d="M6.0 3.7 C6.2 -2.2 12.2 -4.8 17.5 -3.6 C21.6 -2.7 23.6 -0.6 24.4 2.0 L21.8 2.4 C21.9 2.9 22.0 3.3 22.0 3.7 Z"
+                  fill="#dc2626"
+                />
+                {/* Straight white brim spanning the full basket opening (avoiding the left handle) */}
+                <rect
+                  x="5.2"
+                  y="3.1"
+                  width="17.6"
+                  height="3.5"
+                  rx="1.75"
+                  fill="#ffffff"
+                  stroke="#d1d5db"
+                  strokeWidth="0.65"
+                />
+                {/* White pom-pom at the tip */}
+                <circle
+                  cx="24.4"
+                  cy="2.4"
+                  r="1.95"
+                  fill="#ffffff"
+                  stroke="#d1d5db"
+                  strokeWidth="0.65"
+                />
+              </svg>
+            </span>
             <span className="font-bold text-lg sm:text-xl tracking-tight text-gray-900">
               endirim<span className="text-green-600">.net</span>
             </span>

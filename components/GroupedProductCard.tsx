@@ -197,79 +197,49 @@ const GroupedProductCard: React.FC<GroupedProductCardProps> = ({
   const saving = maxPrice - minPrice;
 
   return (
-    <div 
+    <div
       onClick={onClick}
       style={{ WebkitUserSelect: 'none', WebkitTouchCallout: 'none' }}
-      className="bg-white rounded-xl overflow-hidden shadow-sm hover:shadow-lg border border-gray-100 transition-all duration-300 flex flex-col group relative cursor-pointer select-none"
+      className="relative w-full h-full bg-white hover:bg-[#fcfdfc] active:scale-[0.995] border border-gray-200/90 hover:border-[#1d4ed8]/30 rounded-[22px] p-2 sm:p-2.5 lg:p-3 shadow-2xs hover:shadow-md transition-all flex items-stretch gap-2.5 sm:gap-3 cursor-pointer group select-none"
     >
-      {/* Top-Left: Cheapest Market Logo */}
-      {cheapestVariant && (
-        <div
-          className="absolute top-1.5 left-1.5 sm:top-2 sm:left-2 z-20 w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-white/95 backdrop-blur-xs p-0.5 shadow-sm border border-gray-200/80 flex items-center justify-center overflow-hidden pointer-events-none"
-          title={`Ən ucuz: ${cheapestVariant.marketName}`}
-        >
-          {cheapestVariant.logoUrl ? (
+      {/* Left: Square product thumbnail inside soft surface frame */}
+      <div className="relative w-[88px] h-[88px] sm:w-[100px] sm:h-[100px] lg:w-[108px] lg:h-[108px] shrink-0 self-center rounded-xl bg-[#f6f8f7] border border-gray-200/70 p-1 overflow-hidden">
+        <div className="relative w-full h-full rounded-lg bg-white overflow-hidden flex items-center justify-center">
+          {!imageError && isImageLoading && (
+            <div className="absolute inset-0 z-[4] pointer-events-none overflow-hidden bg-sky-100/80 backdrop-blur-sm animate-pulse" aria-hidden="true">
+              <div className="w-full h-full bg-gradient-to-br from-sky-200/85 via-blue-100/75 to-indigo-100/70 blur-md scale-110" />
+            </div>
+          )}
+          {!imageError ? (
             <img
-              src={cheapestVariant.logoUrl}
-              alt={cheapestVariant.marketName}
-              className="w-full h-full object-contain"
+              ref={imgRef}
+              key={finalImageUrl}
+              src={finalImageUrl}
+              alt={productName}
+              className={`w-full h-full object-contain p-1 group-hover:scale-105 transition-[transform,opacity,filter] duration-300 ${
+                isImageLoading ? 'opacity-0 blur-sm' : 'opacity-100 blur-none'
+              }`}
+              onLoad={handleImageLoad}
+              onError={() => {
+                if (trimmedExplicit && !useFallbackBing) {
+                  markImageUrlFailed(trimmedExplicit);
+                  setUseFallbackBing(true);
+                  setIsImageLoading(!isImageUrlLoaded(autoBingUrl));
+                } else {
+                  markImageUrlFailed(finalImageUrl);
+                  setIsImageLoading(false);
+                  setImageError(true);
+                }
+              }}
+              loading="lazy"
+              decoding="async"
             />
           ) : (
-            <span className={`text-[10px] sm:text-xs font-black text-${cheapestVariant.themeColor}-700`}>
-              {cheapestVariant.logoPlaceholder}
-            </span>
+            <div className="w-full h-full flex items-center justify-center bg-gray-50 flex-col gap-1 text-gray-300">
+              {getCategoryIcon(category)}
+            </div>
           )}
         </div>
-      )}
-
-      {/* Top-Right: Prominent Saving Badge (Amount on top + "qənaət et" below) */}
-      {saving > 0 && (
-        <div className="absolute top-0 right-0 z-20 bg-emerald-600 text-white px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-bl-xl shadow-md flex flex-col items-center justify-center text-center leading-none border-b border-l border-emerald-700/25 pointer-events-none">
-          <span className="text-xs sm:text-sm font-black tracking-tight whitespace-nowrap drop-shadow-[0_1px_1px_rgba(0,0,0,0.18)]">
-            {saving.toFixed(2)} ₼
-          </span>
-          <span className="text-[9.5px] sm:text-[10.5px] font-bold tracking-tight text-emerald-50 mt-0.5 whitespace-nowrap">
-            qənaət et
-          </span>
-        </div>
-      )}
-
-      {/* Image Section */}
-      <div className="aspect-square w-full relative overflow-hidden bg-gray-50 border-b border-gray-100">
-        {!imageError && isImageLoading && (
-          <div className="absolute inset-0 z-[4] pointer-events-none overflow-hidden bg-sky-100/80 backdrop-blur-sm animate-pulse" aria-hidden="true">
-            <div className="w-full h-full bg-gradient-to-br from-sky-200/85 via-blue-100/75 to-indigo-100/70 blur-md scale-110" />
-          </div>
-        )}
-        {!imageError ? (
-          <img 
-            ref={imgRef}
-            key={finalImageUrl}
-            src={finalImageUrl} 
-            alt={productName}
-            className={`w-full h-full object-contain mix-blend-multiply pt-7 px-3 pb-2.5 sm:pt-8 sm:px-4 sm:pb-3 group-hover:scale-105 transition-[transform,opacity,filter] duration-300 ${
-              isImageLoading ? 'opacity-0 blur-sm' : 'opacity-100 blur-none'
-            }`}
-            onLoad={handleImageLoad}
-            onError={() => {
-              if (trimmedExplicit && !useFallbackBing) {
-                markImageUrlFailed(trimmedExplicit);
-                setUseFallbackBing(true);
-                setIsImageLoading(!isImageUrlLoaded(autoBingUrl));
-              } else {
-                markImageUrlFailed(finalImageUrl);
-                setIsImageLoading(false);
-                setImageError(true);
-              }
-            }}
-            loading="lazy"
-            decoding="async"
-          />
-        ) : (
-          <div className="w-full h-full flex items-center justify-center bg-gray-50 flex-col gap-1 text-gray-300">
-            {getCategoryIcon(category)}
-          </div>
-        )}
 
         {/* Admin-only 1-click instant Instagram poster download button */}
         {isAdmin && onExportInstagram && (
@@ -290,60 +260,84 @@ const GroupedProductCard: React.FC<GroupedProductCardProps> = ({
                 setIsExporting(false);
               }
             }}
-            className={`absolute bottom-1.5 right-1.5 z-20 inline-flex items-center gap-1 px-2 py-1 rounded-lg text-white text-[10px] font-bold shadow-md backdrop-blur-xs transition-all active:scale-90 cursor-pointer ${
-              exportDone ? 'bg-emerald-600' : 'bg-gray-900/85 hover:bg-emerald-600'
+            className={`absolute bottom-1 right-1 z-20 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-white text-[9.5px] font-bold shadow-md backdrop-blur-xs transition-all active:scale-90 cursor-pointer ${
+              exportDone ? 'bg-emerald-600' : 'bg-[#1d4ed8]/90 hover:bg-[#ef4444]'
             }`}
             title="Instagram şəkli olaraq birbaşa indir"
           >
             {isExporting ? (
-              <Loader2 className="w-3 h-3 animate-spin" />
+              <Loader2 className="w-2.5 h-2.5 animate-spin" />
             ) : exportDone ? (
-              <Check className="w-3 h-3" />
+              <Check className="w-2.5 h-2.5" />
             ) : (
-              <Download className="w-3 h-3" />
+              <Download className="w-2.5 h-2.5" />
             )}
             <span>{exportDone ? 'OK' : 'IG'}</span>
           </button>
         )}
       </div>
 
-      <div className="p-2.5 sm:p-3.5 flex flex-col">
-        <h3 className="font-bold text-gray-800 leading-tight mb-2 line-clamp-2 text-xs sm:text-sm" title={productName}>
+      {/* Right: Product title + saving badge + market comparison rows */}
+      <div className="flex-1 min-w-0 flex flex-col justify-between gap-1.5">
+        <div className="flex items-start justify-between gap-2">
+          <h3
+            className="font-extrabold text-[#172e63] leading-snug line-clamp-2 text-[12.5px] sm:text-sm min-w-0"
+            title={productName}
+          >
             {productName}
-        </h3>
+          </h3>
+          {saving > 0 && (
+            <span className="shrink-0 inline-flex items-center rounded-full bg-[#ef4444] text-white px-2 py-0.5 text-[10px] sm:text-[11px] font-black leading-snug tabular-nums shadow-2xs whitespace-nowrap">
+              {saving.toFixed(2)} ₼ qənaət
+            </span>
+          )}
+        </div>
 
-        {/* Market List */}
-        <div className="space-y-1.5 sm:space-y-2">
-            {sortedVariants.map((variant, idx) => {
-                const isCheapest = variant.price === minPrice;
-                const displayName = variant.marketName.replace(/\s+Market$/i, '') || variant.marketName;
-                return (
-                    <div 
-                      key={idx} 
-                      className={`flex items-center justify-between p-1.5 sm:p-2 rounded-lg border gap-1 min-w-0 ${isCheapest ? 'bg-green-50 border-green-200' : 'bg-gray-50 border-transparent opacity-85'}`}
-                    >
-                        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 mr-0.5">
-                            <div className={`w-5 h-5 sm:w-6 sm:h-6 rounded-full bg-white border border-gray-100 flex items-center justify-center overflow-hidden shrink-0`}>
-                                {variant.logoUrl ? (
-                                    <img src={variant.logoUrl} alt={variant.marketName} className="w-full h-full object-contain p-0.5" />
-                                ) : (
-                                    <span className={`text-[9px] sm:text-[10px] font-bold text-${variant.themeColor}-700`}>{variant.logoPlaceholder}</span>
-                                )}
-                            </div>
-                            <span className={`text-[11px] sm:text-xs font-semibold truncate ${isCheapest ? 'text-gray-900' : 'text-gray-600'}`} title={variant.marketName}>
-                                {displayName}
-                            </span>
-                        </div>
-                        <div className="flex items-center gap-0.5 sm:gap-1 shrink-0 whitespace-nowrap">
-                            <span className={`inline-flex items-baseline font-black leading-none whitespace-nowrap ${isCheapest ? 'text-green-700 text-xs sm:text-sm' : 'text-gray-700 text-[11px] sm:text-xs'}`}>
-                                <span>{variant.originalPriceStr}</span>
-                                <span className="text-[9px] sm:text-[10px] ml-0.5 font-bold">₼</span>
-                            </span>
-                            {isCheapest && <TrendingDown className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-green-600 shrink-0" />}
-                        </div>
-                    </div>
-                );
-            })}
+        {/* Stacked Market Price Comparison List */}
+        <div className="flex flex-col gap-1">
+          {sortedVariants.map((variant, idx) => {
+            const isCheapest = variant.price === minPrice;
+            const displayName = variant.marketName.replace(/\s+(?:super)?market$/i, '').trim() || variant.marketName;
+            return (
+              <div
+                key={idx}
+                className={`flex items-center justify-between px-2 py-1 rounded-xl border gap-2 min-w-0 ${
+                  isCheapest
+                    ? 'bg-[#dcfce7]/80 border-emerald-200/90'
+                    : 'bg-[#f6f8f7] border-transparent'
+                }`}
+              >
+                <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                  <div className="w-5 h-5 rounded-md bg-white border border-gray-200/70 flex items-center justify-center overflow-hidden shrink-0">
+                    {variant.logoUrl ? (
+                      <img src={variant.logoUrl} alt={variant.marketName} className="w-full h-full object-contain p-0.5" />
+                    ) : (
+                      <span className={`text-[9px] font-black text-${variant.themeColor}-700`}>{variant.logoPlaceholder}</span>
+                    )}
+                  </div>
+                  <span
+                    className={`text-[11px] sm:text-xs truncate leading-snug ${
+                      isCheapest ? 'font-extrabold text-[#172e63]' : 'font-semibold text-gray-500'
+                    }`}
+                    title={variant.marketName}
+                  >
+                    {displayName}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1 shrink-0 whitespace-nowrap">
+                  <span
+                    className={`inline-flex items-baseline font-black leading-snug tabular-nums whitespace-nowrap ${
+                      isCheapest ? 'text-[#15803d] text-xs sm:text-[13px]' : 'text-gray-500 text-[11px] sm:text-xs'
+                    }`}
+                  >
+                    <span>{variant.originalPriceStr}</span>
+                    <span className="text-[9.5px] sm:text-[10.5px] ml-0.5 font-bold">₼</span>
+                  </span>
+                  {isCheapest && <TrendingDown className="w-3 h-3 text-[#15803d] shrink-0" />}
+                </div>
+              </div>
+            );
+          })}
         </div>
       </div>
     </div>

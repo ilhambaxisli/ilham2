@@ -896,7 +896,7 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
                 )}
                 {showMarketTextOnly && compactMarketLabel ? (
                   <span
-                    className={`${isMini ? 'text-[8.5px] sm:text-[9.5px]' : isThreeColMobile ? 'text-[9px] sm:text-[10.5px]' : 'text-[9.5px] sm:text-[11px]'} font-extrabold text-[#141715] bg-white/95 px-1.5 py-0.5 rounded-full border border-gray-200/80 leading-none tracking-tight shadow-2xs truncate max-w-full`}
+                    className={`${isMini ? 'text-[8.5px] sm:text-[9.5px]' : isThreeColMobile ? 'text-[9px] sm:text-[10.5px]' : 'text-[9.5px] sm:text-[11px]'} font-extrabold text-[#172e63] bg-white/95 px-1.5 py-0.5 rounded-full border border-gray-200/80 leading-none tracking-tight shadow-2xs truncate max-w-full`}
                     title={marketName || compactMarketLabel}
                   >
                     {compactMarketLabel}
@@ -919,22 +919,22 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
                 title={`Bitmə tarixi: ${countdownInfo.formattedDate} (${countdownInfo.daysLeft === 1 ? 'Son gün' : `${countdownInfo.daysLeft} gün qaldı`})`}
               >
                 <span
-                  className={`inline-flex items-center gap-1 font-extrabold rounded-full shadow-xs tracking-tight leading-none whitespace-nowrap select-none ${
+                  className={`inline-flex items-center gap-1 font-extrabold rounded-full shadow-xs tracking-tight leading-snug whitespace-nowrap select-none ${
                     countdownInfo.daysLeft <= 1
                       ? 'bg-red-500 text-white'
                       : 'bg-amber-400 text-gray-950'
                   } ${
                     isMiniRow || isMini
-                      ? 'text-[9px] sm:text-[10px] px-1.5 py-[3px]'
+                      ? 'text-[9px] sm:text-[10px] px-1.5 py-[2px]'
                       : isThreeColMobile
-                        ? 'text-[9px] min-[380px]:text-[9.5px] sm:text-[11px] px-1.5 sm:px-2 py-[3px] sm:py-1'
-                        : 'text-[10px] sm:text-[11.5px] px-2 py-1'
+                        ? 'text-[9px] min-[380px]:text-[9.5px] sm:text-[11px] px-1.5 sm:px-2 py-[2px] sm:py-[3px]'
+                        : 'text-[10px] sm:text-[11.5px] px-2 py-[3px]'
                   }`}
                 >
                   {(isMini || isListMode) && (
                     <Clock className="w-2.5 h-2.5 shrink-0" strokeWidth={2.5} />
                   )}
-                  <span className="truncate">
+                  <span className="truncate leading-snug">
                     {(isMini || isListMode)
                       ? (countdownInfo.daysLeft <= 1 ? 'Son' : countdownInfo.daysLeft)
                       : (countdownInfo.daysLeft <= 1 ? 'Son gün' : `${countdownInfo.daysLeft} günə bitir`)}
@@ -962,8 +962,8 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
                         : 'bottom-1.5 right-1.5 w-7 h-7 sm:w-8 sm:h-8'
                 } rounded-full flex items-center justify-center shadow-xs border transition-all active:scale-90 cursor-pointer ${
                   isFavorite
-                    ? 'bg-[#141715] text-white border-[#141715]'
-                    : 'bg-white/95 hover:bg-white text-[#141715] border-gray-200/90'
+                    ? 'bg-[#1d4ed8] text-white border-[#1d4ed8]'
+                    : 'bg-white/95 hover:bg-white text-[#172e63] border-gray-200/90'
                 }`}
               >
                 {isFavorite ? (
@@ -998,7 +998,7 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
                 <WholeWordsTitle
                   text={quantityBadge ? cleanName : product.productName}
                   maxLines={2}
-                  className={`font-bold text-[#141715] tracking-tight ${
+                  className={`font-bold text-[#172e63] tracking-tight ${
                     isMiniRow
                       ? 'leading-[1.2] text-[13px] min-[380px]:text-[13.5px] sm:text-[14.5px]'
                       : isPureList
@@ -1040,7 +1040,7 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
 
             {/* Price Row */}
             <div className={`${isMiniRow ? 'mt-1' : isThreeColMobile ? 'mt-1.5' : isMini ? 'mt-1.5' : 'mt-2'} flex flex-nowrap items-baseline ${isThreeColMobile || isMiniRow ? 'gap-x-1 sm:gap-x-1.5' : 'gap-x-1.5'} overflow-hidden min-w-0`}>
-              <span className={`font-extrabold ${isExpired ? 'text-gray-400' : 'text-[#141715]'} leading-none tabular-nums tracking-tight ${
+              <span className={`font-extrabold ${isExpired ? 'text-gray-400' : 'text-[#172e63]'} leading-none tabular-nums tracking-tight ${
                 isMiniRow
                   ? 'text-[14.5px] min-[380px]:text-[15.5px] sm:text-base'
                   : isPureList

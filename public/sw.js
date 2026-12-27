@@ -1,5 +1,5 @@
-const SHELL_CACHE = 'endirim-shell-v3';
-const ASSET_CACHE = 'endirim-assets-v2';
+const SHELL_CACHE = 'endirim-shell-v5';
+const ASSET_CACHE = 'endirim-assets-v3';
 const IMAGE_CACHE = 'endirim-images-v1';
 const PUSH_META_CACHE = 'endirim-push-meta-v1';
 const PRECACHE_URLS = [
@@ -89,6 +89,13 @@ self.addEventListener('fetch', (event) => {
 
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
 
+  // Never intercept requests on local/preview hosts so Vite dev reloads stay clean
+  const isDevHost =
+    self.location.hostname === 'localhost' || self.location.hostname.endsWith('.run.app');
+  if (isDevHost) {
+    return;
+  }
+
   // Never intercept Vite dev internals or backend/Supabase API & realtime calls
   if (
     url.pathname.startsWith('/@') ||
@@ -108,26 +115,6 @@ self.addEventListener('fetch', (event) => {
 
   // App navigation shell
   if (request.mode === 'navigate') {
-    const isDevHost =
-      self.location.hostname === 'localhost' || self.location.hostname.endsWith('.run.app');
-    if (isDevHost) {
-      event.respondWith(
-        fetch(request)
-          .then((response) => {
-            if (response && response.ok) {
-              const clone = response.clone();
-              caches.open(SHELL_CACHE).then((cache) => cache.put('/', clone)).catch(() => undefined);
-            }
-            return response;
-          })
-          .catch(async () => {
-            const cache = await caches.open(SHELL_CACHE);
-            return (await cache.match('/')) || new Response('', { status: 504, statusText: 'Offline' });
-          })
-      );
-      return;
-    }
-
     event.respondWith(staleWhileRevalidate(event, SHELL_CACHE, request, '/'));
     return;
   }
@@ -142,10 +129,8 @@ self.addEventListener('fetch', (event) => {
     url.origin === self.location.origin &&
     /\.(?:png|jpg|jpeg|webp|svg|ico|woff2?|css|webmanifest)$/i.test(url.pathname);
   const isTrustedCdn =
-    url.hostname === 'cdn.tailwindcss.com' ||
     url.hostname === 'fonts.googleapis.com' ||
-    url.hostname === 'fonts.gstatic.com' ||
-    url.hostname === 'cdnjs.cloudflare.com';
+    url.hostname === 'fonts.gstatic.com';
   const isExternalProductOrLogoImage =
     request.destination === 'image' ||
     url.hostname.endsWith('.bing.net') ||

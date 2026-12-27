@@ -2,7 +2,6 @@ import React, { useState, useEffect } from 'react';
 import { ChevronLeft, ChevronRight, Clock } from 'lucide-react';
 import { DiscountProduct, MarketData } from '../types';
 import ProductCard, { extractQuantityAndCleanName } from './ProductCard';
-import { exportGeneralProductPosterPng } from './OpportunityInstagramModal';
 
 interface SearchMarketResultCardProps {
   market: MarketData;
@@ -88,7 +87,11 @@ const SearchMarketResultCard: React.FC<SearchMarketResultCardProps> = ({
           onEdit={() => onEditProduct(product)}
           isFavorite={fav}
           onToggleFavorite={() => onToggleFavorite(product, market.id)}
-          onExportInstagram={isAdmin ? () => exportGeneralProductPosterPng(product, market, marketEndDate) : undefined}
+          onExportInstagram={isAdmin ? () => {
+            void import('./OpportunityInstagramModal').then((m) =>
+              m.exportGeneralProductPosterPng(product, market, marketEndDate)
+            );
+          } : undefined}
         />
       </div>
     );
