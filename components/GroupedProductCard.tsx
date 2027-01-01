@@ -200,10 +200,10 @@ const GroupedProductCard: React.FC<GroupedProductCardProps> = ({
     <div
       onClick={onClick}
       style={{ WebkitUserSelect: 'none', WebkitTouchCallout: 'none' }}
-      className="relative w-full h-full bg-white hover:bg-[#fcfdfc] active:scale-[0.995] border border-gray-200/90 hover:border-[#1d4ed8]/30 rounded-[22px] p-2 sm:p-2.5 lg:p-3 shadow-2xs hover:shadow-md transition-all flex items-stretch gap-2.5 sm:gap-3 cursor-pointer group select-none"
+      className="relative w-full h-full min-w-0 overflow-hidden bg-white hover:bg-[#fcfdfc] active:scale-[0.995] border border-gray-200/90 hover:border-[#1d4ed8]/30 rounded-[22px] p-2 sm:p-2.5 lg:p-3 shadow-2xs hover:shadow-md transition-all flex items-stretch gap-2 min-[380px]:gap-2.5 sm:gap-3 cursor-pointer group select-none"
     >
       {/* Left: Square product thumbnail inside soft surface frame */}
-      <div className="relative w-[88px] h-[88px] sm:w-[100px] sm:h-[100px] lg:w-[108px] lg:h-[108px] shrink-0 self-center rounded-xl bg-[#f6f8f7] border border-gray-200/70 p-1 overflow-hidden">
+      <div className="relative w-[76px] h-[76px] min-[380px]:w-[88px] min-[380px]:h-[88px] sm:w-[100px] sm:h-[100px] lg:w-[108px] lg:h-[108px] shrink-0 self-center rounded-xl bg-[#f6f8f7] border border-gray-200/70 p-1 overflow-hidden">
         <div className="relative w-full h-full rounded-lg bg-white overflow-hidden flex items-center justify-center">
           {!imageError && isImageLoading && (
             <div className="absolute inset-0 z-[4] pointer-events-none overflow-hidden bg-sky-100/80 backdrop-blur-sm animate-pulse" aria-hidden="true">

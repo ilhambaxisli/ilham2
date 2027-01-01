@@ -29,14 +29,17 @@ const Header: React.FC<HeaderProps> = ({
   const showNotifDot = notificationStatus === 'default' && notificationsEnabled;
 
   return (
-    <header className="bg-white border-b border-gray-100">
+    <header
+      style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
+      className="bg-white border-b border-gray-100"
+    >
       <div className="max-w-6xl mx-auto px-3 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between pt-4 pb-2.5 sm:pt-5 sm:pb-3">
+        <div className="flex items-center justify-between gap-2 pt-4 pb-2.5 sm:pt-5 sm:pb-3">
           
           {/* Logo Section */}
           <div 
             onClick={onLogoClick}
-            className="flex items-center gap-2.5 text-green-600 cursor-pointer hover:opacity-80 transition-opacity select-none"
+            className="flex items-center gap-2 sm:gap-2.5 min-w-0 text-green-600 cursor-pointer hover:opacity-80 transition-opacity select-none"
           >
             <span className="relative inline-flex items-center justify-center shrink-0">
               <ShoppingCart className="h-7 w-7 sm:h-8 sm:w-8 relative" />
@@ -73,16 +76,17 @@ const Header: React.FC<HeaderProps> = ({
                 />
               </svg>
             </span>
-            <span className="font-bold text-lg sm:text-xl tracking-tight text-gray-900">
+            <span className="font-bold text-[17px] min-[380px]:text-lg sm:text-xl tracking-tight text-gray-900 truncate whitespace-nowrap">
               endirim<span className="text-green-600">.net</span>
             </span>
           </div>
           
           {/* Right Actions: Install App + Notification Bell + Gift / Game Button */}
-          <div className="flex items-center gap-1.5 sm:gap-2">
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             {isAdmin && (
-              <span className="text-xs font-bold text-red-600 bg-red-50 px-2 py-1 rounded border border-red-100">
-                Admin Rejimi
+              <span className="text-[11px] sm:text-xs font-bold text-red-600 bg-red-50 px-1.5 sm:px-2 py-1 rounded border border-red-100 whitespace-nowrap">
+                <span className="hidden min-[400px]:inline">Admin Rejimi</span>
+                <span className="min-[400px]:hidden">Admin</span>
               </span>
             )}
             {showInstallButton && onInstallClick && (

@@ -3,11 +3,17 @@
 @tailwind utilities;
 
 @layer base {
-  html,
+  html {
+    font-family: 'Plus Jakarta Sans', sans-serif;
+    background-color: #e2e8f0;
+    -webkit-text-size-adjust: 100%;
+  }
+
   body {
     font-family: 'Plus Jakarta Sans', sans-serif;
     background-color: #e2e8f0;
     overflow-x: clip;
+    max-width: 100%;
   }
 }
 
@@ -96,7 +102,7 @@
 }
 
 .snowfall-layer {
-  will-change: transform;
+  backface-visibility: hidden;
 }
 
 @media (prefers-reduced-motion: reduce) {

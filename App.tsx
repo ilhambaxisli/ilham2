@@ -6578,7 +6578,10 @@ const App: React.FC = () => {
           <div className="h-full w-[38%] rounded-full bg-gradient-to-r from-[#1d4ed8] via-blue-500 to-emerald-600 animate-[topLoadSlide_1.15s_cubic-bezier(0.4,0,0.2,1)_infinite]" />
         </div>
       )}
-      <div className={`min-h-screen pb-44 sm:pb-48 font-sans flex flex-col opacity-100 ${(isHomeView || isSearchResultsViewportMode || (!showFavorites && !showUpcomingView && activeMarketId !== null && activeMarketObj)) ? 'bg-[#f6f8f7]' : 'bg-white'}`}>
+      <div
+        style={{ paddingBottom: 'calc(11rem + env(safe-area-inset-bottom, 0px))' }}
+        className={`min-h-screen supports-[min-height:100dvh]:min-h-[100dvh] font-sans flex flex-col opacity-100 ${(isHomeView || isSearchResultsViewportMode || (!showFavorites && !showUpcomingView && activeMarketId !== null && activeMarketObj)) ? 'bg-[#f6f8f7]' : 'bg-white'}`}
+      >
         <SnowfallOverlay />
         {/* --- UNIFIED STICKY HEADER & MARKET SWITCHER --- */}
         <div
@@ -6639,7 +6642,7 @@ const App: React.FC = () => {
                         title={searchReturnState ? "Axtarış nəticələrinə qayıt" : "Geri qayıt"}
                         aria-label={searchReturnState ? "Axtarış nəticələrinə qayıt" : "Geri qayıt"}
                       >
-                        <ArrowLeft className="w-4.5 h-4.5 text-[#172e63]" strokeWidth={2.2} />
+                        <ArrowLeft className="w-[18px] h-[18px] text-[#172e63]" strokeWidth={2.2} />
                       </button>
 
                       <div className="relative min-w-0 flex-1">
@@ -7169,8 +7172,8 @@ const App: React.FC = () => {
                                 <span className="text-xs sm:text-sm font-black text-gray-900 truncate">
                                   Sabah başlayan endirimlər
                                 </span>
-                                <span className="inline-flex items-center text-[11px] sm:text-xs font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200/90 px-2 py-0.5 rounded-full shrink-0 tabular-nums leading-none">
-                                  {totalUpcomingProductsCount} nəticə
+                                <span className="inline-flex items-center text-[11px] sm:text-xs font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200/90 px-2 py-0.5 rounded-full shrink-0 tabular-nums leading-none whitespace-nowrap">
+                                  {totalUpcomingProductsCount}<span className="hidden min-[380px]:inline">&nbsp;nəticə</span>
                                 </span>
                               </div>
                             </div>
@@ -7351,7 +7354,7 @@ const App: React.FC = () => {
                                           title="Axtarışı təmizlə və geri qayıt"
                                           aria-label="Axtarışı təmizlə və geri qayıt"
                                         >
-                                          <ArrowLeft className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-[#172e63]" strokeWidth={2.2} />
+                                          <ArrowLeft className="w-4 h-4 sm:w-[18px] sm:h-[18px] text-[#172e63]" strokeWidth={2.2} />
                                         </button>
                                         <div className="flex items-center gap-1.5 min-w-0">
                                           <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-600 shrink-0" />
@@ -7359,8 +7362,8 @@ const App: React.FC = () => {
                                             {displayedQueryText}
                                           </span>
                                           {!isSearchPending && (
-                                            <span className="inline-flex items-center text-[11px] sm:text-xs font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200/90 px-2 py-0.5 rounded-full shrink-0 tabular-nums leading-none">
-                                              {totalSearchResultsCount} nəticə
+                                            <span className="inline-flex items-center text-[11px] sm:text-xs font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200/90 px-2 py-0.5 rounded-full shrink-0 tabular-nums leading-none whitespace-nowrap">
+                                              {totalSearchResultsCount}<span className="hidden min-[380px]:inline">&nbsp;nəticə</span>
                                             </span>
                                           )}
                                         </div>
@@ -8204,7 +8207,7 @@ const App: React.FC = () => {
                                                       </span>
                                                       {showOldPrice && (
                                                         <span
-                                                          className={`text-[9px] min-[390px]:text-[9.5px] sm:text-[10.5px] lg:text-[11px] font-medium tracking-tight tabular-nums line-through leading-none truncate whitespace-nowrap ${
+                                                          className={`text-[9px] min-[390px]:text-[9.5px] sm:text-[10.5px] lg:text-[11px] font-medium tracking-tight tabular-nums line-through leading-none min-w-0 truncate whitespace-nowrap ${
                                                             isDimmed ? 'text-gray-300' : 'text-gray-400'
                                                           }`}
                                                         >
@@ -8776,7 +8779,7 @@ const App: React.FC = () => {
                                   aria-label={activeBoostSearchQuery ? `"${activeBoostSearchQuery}" üzrə ümumi axtarış` : 'Ümumi axtarış'}
                                   className="w-8 sm:w-10 shrink-0 rounded-xl bg-gray-100 hover:bg-emerald-50 border border-gray-200/90 hover:border-emerald-300 text-gray-700 hover:text-emerald-700 flex flex-col items-center justify-center gap-0.5 active:scale-95 transition-all cursor-pointer shadow-2xs select-none"
                                 >
-                                  <Search className="w-4 h-4 sm:w-4.5 sm:h-4.5 stroke-[2.4]" />
+                                  <Search className="w-4 h-4 sm:w-[18px] sm:h-[18px] stroke-[2.4]" />
                                   {extraCount > 0 && (
                                     <span className="text-[10px] font-black text-emerald-700 leading-none tabular-nums">
                                       +{extraCount}
@@ -8937,7 +8940,7 @@ const App: React.FC = () => {
                                           <div className="h-3.5 bg-gray-100 rounded w-3/5 animate-pulse" />
                                           <div className="mt-1 pt-1 border-t border-gray-100 space-y-1">
                                             <div className="h-2.5 bg-gray-100 rounded w-10 animate-pulse" />
-                                            <div className="h-4.5 bg-emerald-50 rounded w-14 animate-pulse" />
+                                            <div className="h-[18px] bg-emerald-50 rounded w-14 animate-pulse" />
                                           </div>
                                         </div>
                                       </div>
@@ -9006,7 +9009,10 @@ const App: React.FC = () => {
           return sum + (!isNaN(parsed) && parsed > 0 ? parsed : 0);
         }, 0);
         return (
-          <div className="fixed bottom-[69px] sm:bottom-[81px] left-0 right-0 z-30 pointer-events-none">
+          <div
+            style={{ bottom: 'calc(4.35rem + env(safe-area-inset-bottom, 0px))' }}
+            className="fixed left-0 right-0 z-[55] pointer-events-none"
+          >
             <div className="max-w-3xl md:max-w-4xl mx-auto px-2.5 sm:px-6 flex justify-start">
               <div className="pointer-events-auto w-full max-w-[320px] sm:max-w-[380px] bg-white/95 backdrop-blur-md border border-b-0 border-gray-200/90 rounded-t-xl shadow-[0_-4px_18px_rgba(0,0,0,0.08)] overflow-hidden text-left">
                 <div className="max-h-24 sm:max-h-28 overflow-y-auto px-3 py-1.5 space-y-0.5">
@@ -9043,11 +9049,13 @@ const App: React.FC = () => {
           onClick={handleScrollToTop}
           aria-label="Yuxarı qayıt"
           title="Yuxarı qayıt"
-          className={`fixed right-3 sm:right-6 ${
-            !isLoading && !showFavorites && !isSearchResultsViewportMode && recentSearches.length > 0
-              ? 'bottom-[120px] sm:bottom-[136px]'
-              : 'bottom-[82px] sm:bottom-[96px]'
-          } z-30 w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-white/95 hover:bg-emerald-50 text-gray-800 hover:text-emerald-700 border border-gray-200/90 shadow-[0_4px_16px_rgba(0,0,0,0.14)] backdrop-blur-md flex items-center justify-center transition-all duration-200 active:scale-90 cursor-pointer ${
+          style={{
+            bottom:
+              !isLoading && !showFavorites && !isSearchResultsViewportMode && recentSearches.length > 0
+                ? 'calc(7.6rem + env(safe-area-inset-bottom, 0px))'
+                : 'calc(5.2rem + env(safe-area-inset-bottom, 0px))',
+          }}
+          className={`fixed right-3 sm:right-6 z-[55] w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-white/95 hover:bg-emerald-50 text-gray-800 hover:text-emerald-700 border border-gray-200/90 shadow-[0_4px_16px_rgba(0,0,0,0.14)] backdrop-blur-md flex items-center justify-center transition-all duration-200 active:scale-90 cursor-pointer ${
             showScrollToTop
               ? 'opacity-100 translate-y-0 scale-100 pointer-events-auto'
               : 'opacity-0 translate-y-2 scale-90 pointer-events-none'

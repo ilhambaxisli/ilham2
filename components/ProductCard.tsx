@@ -1068,7 +1068,7 @@ const getMarketSoftBadgeStyle = (name: string, accentColor?: string) => {
                           : isMini
                             ? 'text-[10.5px] sm:text-xs'
                             : 'text-xs sm:text-[13px]'
-                } shrink-0 whitespace-nowrap truncate`}>
+                } min-w-0 whitespace-nowrap truncate`}>
                   {oldPriceFormatted}
                 </span>
               )}
